@@ -194,11 +194,14 @@ type CaptureSnapshot struct {
 
 // CaptureOptions 控制动态采集期间的页面交互行为。
 type CaptureOptions struct {
-	Context                   context.Context
-	Timeout                   time.Duration
-	InitialWait               time.Duration
-	PostInteractionWait       time.Duration
-	BrowserVisible            bool
+	Context             context.Context
+	Timeout             time.Duration
+	InitialWait         time.Duration
+	PostInteractionWait time.Duration
+	BrowserVisible      bool
+	// BrowserNoSandbox disables Chrome's sandbox for isolated environments
+	// where the browser cannot start with the sandbox enabled.
+	BrowserNoSandbox          bool
 	ProxyServer               string
 	ProxyBypassList           string
 	Headers                   map[string]string
@@ -578,6 +581,9 @@ func buildExecAllocatorOptions(options CaptureOptions) []chromedp.ExecAllocatorO
 	)
 
 	flags := buildCaptureChromeFlags(options)
+	if options.BrowserNoSandbox {
+		allocOpts = append(allocOpts, chromedp.NoSandbox)
+	}
 	if proxyServer, ok := flags["proxy-server"].(string); ok && proxyServer != "" {
 		allocOpts = append(allocOpts, chromedp.ProxyServer(proxyServer))
 	}

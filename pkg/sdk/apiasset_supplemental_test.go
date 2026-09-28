@@ -175,6 +175,7 @@ func TestSupplementalCrawlerCapturesLinkedPageAPI(t *testing.T) {
 	store := apicontext.NewStore()
 	urls, err := crawlSupplementalAPIContexts(server.URL, &APICrawlOptions{
 		MaxDepth: 1, Timeout: 10, Concurrency: 1, RateLimit: 100,
+		BrowserNoSandbox: true,
 	}, store)
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +214,7 @@ func TestSupplementalCrawlerFollowsRenderedDOMLinks(t *testing.T) {
 	store := apicontext.NewStore()
 	urls, err := crawlSupplementalAPIContexts(server.URL, &APICrawlOptions{
 		MaxDepth: 1, Timeout: 12, Concurrency: 1, RateLimit: 100,
+		BrowserNoSandbox: true,
 	}, store)
 	if err != nil {
 		t.Fatal(err)

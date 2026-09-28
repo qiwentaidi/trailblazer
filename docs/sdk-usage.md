@@ -201,6 +201,8 @@ openapiJSON, err := sdk.ExportOpenAPI(assets.Store, "Observed API")
 
 `assets.SiteTree` 是以目标 URL、浏览器捕获的 URL 和启用 `EnableSupplementalCrawl` 时补充遍历到的 URL 构建的网站树；不需要额外运行一次完整漏洞扫描。补充遍历会沿目标注册域内的静态页面链接、浏览器渲染后的 DOM 链接、页面跳转和响应头继续发现页面，并收集子页面的 JS 地址；IP 目标仅限同一 IP。默认不设固定页数上限，可用 `MaxPages` 显式限制。SDK 不再引入 Katana 或 Rod。旧版使用 `EnableKatana` 的调用需改为 `EnableSupplementalCrawl`；`MaxDepth`、`Timeout`、`Concurrency` 和 `RateLimit` 仍作用于这一路补充遍历。
 
+在无法运行 Chrome 沙箱的隔离容器中，可以设置 `APICrawlOptions.BrowserNoSandbox: true`；默认保持 Chrome 沙箱开启。
+
 目标站点的 JS 下载、授权对照和相关主动测试复用 `github.com/qiwentaidi/clients` 的请求配置，允许采集自签名或主机名不匹配的 HTTPS 目标；SDK 不会修改目标服务器的证书。JS 下载仍限制为同源地址，并将显式 `:443` / `:80` 与省略默认端口视为同源。第三方服务请求（例如 OpenAI）不采用这项目标扫描策略。
 
 ## 5. 最小调用示例

@@ -63,6 +63,9 @@ type APICrawlOptions struct {
 	RateLimit int
 	// Proxy 代理地址（可选），如 http://127.0.0.1:8080。
 	Proxy string
+	// BrowserNoSandbox disables Chrome's sandbox for browser capture.
+	// Use only in isolated environments that cannot run sandboxed Chrome.
+	BrowserNoSandbox bool
 	// EnableSupplementalCrawl visits linked pages in the target's registered
 	// domain with the native browser collector. Runtime and JS collection
 	// always run.
@@ -159,6 +162,7 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	networkURLs, records, _, _ := crawl.CaptureNetworkActivityWithOptions(target, crawl.CaptureOptions{
 		Context:              apiAssetContext(opts),
 		Timeout:              runtimeTimeout,
+		BrowserNoSandbox:     opts.BrowserNoSandbox,
 		ProxyServer:          opts.Proxy,
 		Headers:              opts.Headers,
 		AutoTriggerForms:     !opts.DisableAutoTriggerForms,

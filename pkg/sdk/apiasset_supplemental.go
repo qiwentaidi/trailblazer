@@ -96,7 +96,8 @@ func crawlSupplementalAPIContexts(target string, opts *APICrawlOptions, store *A
 					var document, documentURL string
 					networkURLs, records, _, _ := crawl.CaptureNetworkActivityWithOptions(page.url, crawl.CaptureOptions{
 						Context: apiAssetContext(opts), Timeout: pageTimeout,
-						InitialWait: time.Second, PostInteractionWait: time.Second,
+						BrowserNoSandbox: opts.BrowserNoSandbox,
+						InitialWait:      time.Second, PostInteractionWait: time.Second,
 						ProxyServer: opts.Proxy, Headers: opts.Headers,
 						AutoExploreRoutes: true, MaxExploreRoutes: 10, MaxRouteClicks: 10,
 						OnDocument: func(pageURL, value string) { documentURL, document = pageURL, value },
