@@ -217,6 +217,8 @@ type CaptureOptions struct {
 	UsernameValue             string
 	PasswordValue             string
 	OnUpdate                  func(CaptureSnapshot)
+	// OnDocument receives the current URL and rendered HTML after interactions.
+	OnDocument func(string, string)
 }
 
 // 动态捕获网站访问时加载的所有链接
@@ -453,6 +455,18 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 		actions = append(actions, chromedp.Sleep(options.PostInteractionWait))
 	} else {
 		actions = append(actions, waitForBrowserSessionEndAction())
+	}
+	if options.OnDocument != nil {
+		actions = append(actions, chromedp.ActionFunc(func(ctx context.Context) error {
+			var document struct {
+				URL  string `json:"url"`
+				HTML string `json:"html"`
+			}
+			if err := chromedp.Evaluate(`({url: location.href, html: document.documentElement ? document.documentElement.outerHTML.slice(0, 2097152) : ""})`, &document).Do(ctx); err == nil {
+				options.OnDocument(document.URL, document.HTML)
+			}
+			return nil
+		}))
 	}
 
 	err := chromedp.Run(ctx, actions...)

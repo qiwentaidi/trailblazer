@@ -190,13 +190,16 @@ if err != nil { panic(err) }
 `CrawlAPIContexts` 为兼容接口，只返回可导出 OpenAPI 的 `APIStore`。
 
 ```go
-assets, err := sdk.CrawlAPIAssets("https://example.com", &sdk.APICrawlOptions{})
+assets, err := sdk.CrawlAPIAssets("https://example.com", &sdk.APICrawlOptions{
+    EnableSupplementalCrawl: true,
+    MaxPages:                100,
+})
 if err != nil { panic(err) }
 fmt.Println(len(assets.SiteTree), len(assets.JSResources), len(assets.RequestBlueprints), len(assets.RuntimeRecords))
 openapiJSON, err := sdk.ExportOpenAPI(assets.Store, "Observed API")
 ```
 
-`assets.SiteTree` 是以目标 URL、浏览器捕获的 URL 和启用 Katana 时爬取到的 URL 构建的网站树；不需要额外运行一次完整漏洞扫描。
+`assets.SiteTree` 是以目标 URL、浏览器捕获的 URL 和启用 `EnableSupplementalCrawl` 时补充遍历到的 URL 构建的网站树；不需要额外运行一次完整漏洞扫描。补充遍历会沿目标注册域内的静态页面链接、浏览器渲染后的 DOM 链接、页面跳转和响应头继续发现页面，并收集子页面的 JS 地址；IP 目标仅限同一 IP。默认不设固定页数上限，可用 `MaxPages` 显式限制。SDK 不再引入 Katana 或 Rod。旧版使用 `EnableKatana` 的调用需改为 `EnableSupplementalCrawl`；`MaxDepth`、`Timeout`、`Concurrency` 和 `RateLimit` 仍作用于这一路补充遍历。
 
 目标站点的 JS 下载、授权对照和相关主动测试复用 `github.com/qiwentaidi/clients` 的请求配置，允许采集自签名或主机名不匹配的 HTTPS 目标；SDK 不会修改目标服务器的证书。JS 下载仍限制为同源地址，并将显式 `:443` / `:80` 与省略默认端口视为同源。第三方服务请求（例如 OpenAI）不采用这项目标扫描策略。
 
@@ -788,7 +791,7 @@ func main() {
 
 `AnalyzeSensitiveAssets` 始终返回原始值：`value` 与兼容字段 `maskedValue` 内容相同，`evidence` 也保留原文。`SensitiveAssetOptions.IncludeRawValue` 保留以兼容旧代码，但不再控制输出；包括显式传入 `false` 的调用都会返回原文。去重使用原始值，避免不同值因脱敏摘要相同被合并。
 
-原文输出能力自 `github.com/qiwentaidi/katana v0.1.0-trailblazer.3` 起提供，接口参数、请求头和请求体示例均保留原文。根目录 `katana/` 作为独立的二次开发仓库使用；认证对照证据的版本说明见下节。
+接口参数、请求头和请求体示例均保留原文。接口上下文与 OpenAPI 导出逻辑现由 Trailblazer 的 `pkg/core/apicontext` 提供；历史版本曾使用 Katana 中的实现。
 
 已有扫描结果中的星号无法从脱敏值还原，需使用更新后的程序重新扫描。
 
@@ -806,4 +809,4 @@ func main() {
 
 Hephaestus 等调用项目需在接收回调、持久化和详情接口中保留新增字段，详情页可按“带认证基线 / 匿名请求”切换查看请求和响应。缺失 `authorization_evidence`、某组证据为 null，或 `responseBodyRecorded=false` 时，应显示“未记录，需重新扫描”，不能把缺失正文解释为实际返回 0 B。已记录的空正文（`responseBodyRecorded=true` 且长度为 0）才显示 0 B。
 
-认证对照证据自 `github.com/qiwentaidi/katana v0.1.0-trailblazer.4` 起提供。本项目已依赖该发布版本，无需配置本地 `replace`；其他项目升级本 SDK 后即可获得对应依赖。`katana/` 继续作为独立的二次开发仓库使用。
+认证对照证据逻辑现由 Trailblazer 的 `pkg/core/apiaudit` 提供，无需 Katana 依赖。迁移时保留了现有证据结构与判定逻辑。

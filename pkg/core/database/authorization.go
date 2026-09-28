@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
 )
 
 // NewAuthorizationVulnRecord preserves comparative evidence for both SDK pipelines.

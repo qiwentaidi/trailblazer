@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/qiwentaidi/katana/pkg/apicontext"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apicontext"
 	"github.com/qiwentaidi/trailblazer/pkg/core/crawl"
 	"github.com/qiwentaidi/trailblazer/pkg/core/database"
 )

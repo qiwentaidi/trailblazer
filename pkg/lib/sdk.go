@@ -23,8 +23,8 @@ import (
 	"time"
 
 	"github.com/qiwentaidi/clients"
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
-	"github.com/qiwentaidi/katana/pkg/apicontext"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apicontext"
 	arrayutil "github.com/qiwentaidi/utils/array"
 	"gopkg.in/yaml.v3"
 )

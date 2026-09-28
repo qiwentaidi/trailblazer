@@ -1,7 +1,7 @@
 package database
 
 import (
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
 	"strings"
 	"testing"
 )

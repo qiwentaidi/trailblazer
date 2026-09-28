@@ -1,8 +1,8 @@
 package lib
 
 import (
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
 	"github.com/qiwentaidi/trailblazer/pkg/config"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
 	"github.com/qiwentaidi/trailblazer/pkg/core/crawl"
 	"github.com/qiwentaidi/trailblazer/pkg/core/database"
 	"github.com/qiwentaidi/trailblazer/pkg/core/scanexec"

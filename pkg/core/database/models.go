@@ -2,7 +2,7 @@ package database
 
 import (
 	"fmt"
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
 	"strings"
 	"time"
 )

@@ -1,11 +1,6 @@
-// apiasset.go exposes the katana-based API asset capabilities through the
-// stable SDK surface: runtime API context capture (APIContext), operation
-// dedup/merge (APIStore), Observed API Docs export (OpenAPI 3.1) and the
-// authorization comparative experiment.
-//
-// These entry points run on the forked katana engine (see the go.mod
-// module requirement) and are the recommended way for other projects to
-// consume "crawl -> API asset -> docs / audit" as a library.
+// apiasset.go exposes API asset collection, OpenAPI export, and authorization
+// comparison through the SDK. Browser capture and JavaScript analysis use
+// Trailblazer's own collectors.
 package sdk
 
 import (
@@ -19,15 +14,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/qiwentaidi/clients"
-	"github.com/qiwentaidi/katana/pkg/apiaudit"
-	"github.com/qiwentaidi/katana/pkg/apicontext"
-	"github.com/qiwentaidi/katana/pkg/engine/hybrid"
-	"github.com/qiwentaidi/katana/pkg/output"
-	"github.com/qiwentaidi/katana/pkg/types"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apiaudit"
+	"github.com/qiwentaidi/trailblazer/pkg/core/apicontext"
 	"github.com/qiwentaidi/trailblazer/pkg/core/crawl"
 	"github.com/qiwentaidi/trailblazer/pkg/core/database"
 	"golang.org/x/net/html"
@@ -54,27 +45,29 @@ type (
 	AuthzSender = apiaudit.Sender
 )
 
-// APICrawlOptions 基于 katana hybrid（headless）引擎的接口资产采集选项。
+// APICrawlOptions 配置浏览器接口采集和递归 JavaScript 分析。
 // 只暴露与采集相关的参数；漏洞检测参数不在这里。
 type APICrawlOptions struct {
 	// Context cancels browser capture and recursive JavaScript downloads.
 	Context context.Context
-	// MaxDepth is used by supplemental Katana crawling only; default 3.
+	// MaxDepth is used by supplemental page crawling only; default 3.
 	MaxDepth int
-	// Timeout is used by supplemental Katana crawling only; default 10 seconds.
+	// MaxPages limits supplemental pages. Zero leaves the crawl unlimited,
+	// as in the former Katana-backed path.
+	MaxPages int
+	// Timeout is used by supplemental page crawling only; default 10 seconds.
 	Timeout int
-	// Concurrency is used by supplemental Katana crawling only; default 10.
+	// Concurrency is used by supplemental page crawling only; default 10.
 	Concurrency int
-	// RateLimit is used by supplemental Katana crawling only; default 150.
+	// RateLimit is used by supplemental page crawling only; default 150.
 	RateLimit int
 	// Proxy 代理地址（可选），如 http://127.0.0.1:8080。
 	Proxy string
-	// EnableKatana enables Katana as a supplemental crawler. It is off by
-	// default because some large/minified bundles can keep the hybrid crawler
-	// busy without yielding additional API evidence. Runtime + JS collection
-	// remains enabled either way.
-	EnableKatana bool
-	// Headers are applied to browser, document, JS and Katana requests.
+	// EnableSupplementalCrawl visits linked pages in the target's registered
+	// domain with the native browser collector. Runtime and JS collection
+	// always run.
+	EnableSupplementalCrawl bool
+	// Headers are applied to browser, document, JS and supplemental requests.
 	Headers map[string]string
 	// RuntimeTimeout bounds the Trailblazer browser capture, including form
 	// triggering. Zero defaults to 35 seconds.
@@ -128,8 +121,8 @@ func CrawlAPIContexts(target string, opts *APICrawlOptions) (*APIStore, error) {
 	return assets.Store, err
 }
 
-// CrawlAPIAssets combines Katana's headless crawl with Trailblazer's runtime
-// form-aware capture and static JS extraction. The latter is intentional: a
+// CrawlAPIAssets combines form-aware runtime capture and static JS extraction.
+// The latter is intentional: a
 // page may construct APIs only after a user action, while JavaScript provides
 // request method, body and parameter hints even when no request is replayed.
 func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, error) {
@@ -148,19 +141,17 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	store := apicontext.NewStore()
 	assets := &APIAssetResult{Store: store, SiteTree: []crawl.ElTreeNode{}, JSResources: []database.JSResource{}, RequestBlueprints: []crawl.RequestBlueprint{}, RuntimeRecords: []crawl.NetworkRecord{}}
 
-	var katanaURLs []string
-	if opts.EnableKatana {
+	var supplementalURLs []string
+	if opts.EnableSupplementalCrawl {
 		var err error
-		katanaURLs, err = crawlKatanaAPIContexts(target, opts, store)
+		supplementalURLs, err = crawlSupplementalAPIContexts(target, opts, store)
 		if err != nil {
-			assets.SiteTree = buildAPIAssetSiteTree(target, katanaURLs)
+			assets.SiteTree = buildAPIAssetSiteTree(target, supplementalURLs)
 			return assets, err
 		}
 	}
 
-	// Katana observes navigation and network activity, but does not submit
-	// forms. Reuse the existing bounded browser collector for form-driven API
-	// calls, then merge its observations into the same operation store.
+	// Capture form-driven calls and merge their observations into the store.
 	runtimeTimeout := opts.RuntimeTimeout
 	if runtimeTimeout <= 0 {
 		runtimeTimeout = 35 * time.Second
@@ -179,7 +170,7 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	if err := apiAssetContext(opts).Err(); err != nil {
 		return assets, err
 	}
-	assets.SiteTree = buildAPIAssetSiteTree(target, append(katanaURLs, networkURLs...))
+	assets.SiteTree = buildAPIAssetSiteTree(target, append(supplementalURLs, networkURLs...))
 	assets.RuntimeRecords = records
 	for _, record := range records {
 		ctx := apicontext.Build(apicontext.Observation{Method: record.Method, URL: record.URL, PostData: record.RequestBody, ReqHeaders: record.RequestHeaders, RespStatus: record.ResponseCode, RespHeaders: record.ResponseHeaders, RespBody: []byte(record.ResponseBody), ResourceType: record.ResourceType, PageURL: record.PageURL})
@@ -189,7 +180,7 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 		store.Add(ctx)
 	}
 
-	assets.JSResources = collectAPIAssetJS(target, append(katanaURLs, networkURLs...), opts)
+	assets.JSResources = collectAPIAssetJS(target, append(supplementalURLs, networkURLs...), opts)
 	if err := apiAssetContext(opts).Err(); err != nil {
 		return assets, err
 	}
@@ -278,7 +269,7 @@ func buildAPIAssetSiteTree(target string, discovered []string) []crawl.ElTreeNod
 
 // buildAPIAssetRootCandidates restores the legacy API Root signal for the separated
 // SDK pipeline. API routes may originate from static templates, browser
-// runtime capture, or Katana contexts, so all three sources participate in
+// runtime capture, or supplemental page contexts, so all three sources participate in
 // root aggregation.
 func buildAPIAssetRootCandidates(target string, specs []crawl.OperationSpec, records []crawl.NetworkRecord, store *APIStore) []string {
 	routes := make([]string, 0, len(specs)+len(records))
@@ -344,62 +335,6 @@ func dedupeAPIAssetRootCandidates(roots []string) []string {
 		result = append(result, root)
 	}
 	return result
-}
-
-func crawlKatanaAPIContexts(target string, opts *APICrawlOptions, store *APIStore) ([]string, error) {
-	var urls []string
-	var urlsMu sync.Mutex
-	katanaOpts := &types.Options{
-		MaxDepth:      intOrDefault(opts.MaxDepth, 3),
-		Timeout:       intOrDefault(opts.Timeout, 10),
-		Concurrency:   intOrDefault(opts.Concurrency, 10),
-		Parallelism:   intOrDefault(opts.Concurrency, 10),
-		RateLimit:     intOrDefault(opts.RateLimit, 150),
-		FieldScope:    "rdn",
-		Strategy:      "depth-first",
-		Proxy:         opts.Proxy,
-		APICapture:    true,
-		XhrExtraction: true,
-		OnResult: func(result output.Result) {
-			if result.Request != nil && result.Response != nil {
-				urlsMu.Lock()
-				urls = append(urls, result.Request.URL)
-				urlsMu.Unlock()
-			}
-			if result.Response == nil {
-				return
-			}
-			for _, ctx := range result.Response.APIContexts {
-				if ctx == nil {
-					continue
-				}
-				if opts.OnAPIContext != nil && !opts.OnAPIContext(ctx) {
-					continue
-				}
-				store.Add(ctx)
-			}
-		},
-	}
-	for k, v := range opts.Headers {
-		katanaOpts.CustomHeaders = append(katanaOpts.CustomHeaders, k+": "+v)
-	}
-
-	crawlerOptions, err := types.NewCrawlerOptions(katanaOpts)
-	if err != nil {
-		return urls, fmt.Errorf("apiasset: build crawler options: %w", err)
-	}
-	defer crawlerOptions.Close()
-
-	crawler, err := hybrid.New(crawlerOptions)
-	if err != nil {
-		return urls, fmt.Errorf("apiasset: start hybrid crawler: %w", err)
-	}
-	defer crawler.Close()
-
-	if err := crawler.Crawl(target); err != nil {
-		return urls, fmt.Errorf("apiasset: katana crawl %s: %w", target, err)
-	}
-	return urls, nil
 }
 
 // maxJSResourceFetchBytes bounds how much of one JavaScript resource is
