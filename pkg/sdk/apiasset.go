@@ -202,7 +202,7 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	}
 	assets.SiteTree = buildAPIAssetSiteTree(target, append(supplementalURLs, networkURLs...))
 	assets.RuntimeRecords = records
-	assets.FrontendRoutes = frontendRoutes
+	assets.FrontendRoutes = dedupeAPIAssetFrontendRoutes(frontendRoutes)
 	for _, record := range records {
 		ctx := apicontext.Build(apicontext.Observation{Method: record.Method, URL: record.URL, PostData: record.RequestBody, ReqHeaders: record.RequestHeaders, RespStatus: record.ResponseCode, RespHeaders: record.ResponseHeaders, RespBody: []byte(record.ResponseBody), ResourceType: record.ResourceType, PageURL: record.PageURL})
 		if ctx == nil || (opts.OnAPIContext != nil && !opts.OnAPIContext(ctx)) {
@@ -221,6 +221,49 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	assets.OperationSpecs = crawl.OperationSpecsFromBlueprints(assets.RequestBlueprints, target)
 	assets.APIRootCandidates = buildAPIAssetRootCandidates(target, assets.OperationSpecs, assets.RuntimeRecords, assets.Store)
 	return assets, nil
+}
+
+// dedupeAPIAssetFrontendRoutes keeps one entry per route path and prefers
+// router-table evidence over history/DOM observations, since the same path is
+// typically reported by several discovery sources.
+func dedupeAPIAssetFrontendRoutes(records []crawl.FrontendRouteRecord) []crawl.FrontendRouteRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	index := make(map[string]int, len(records))
+	unique := make([]crawl.FrontendRouteRecord, 0, len(records))
+	for _, record := range records {
+		routePath := strings.TrimSpace(record.Path)
+		if routePath == "" {
+			continue
+		}
+		record.Path = routePath
+		if existing, ok := index[routePath]; ok {
+			if frontendRouteSourcePriority(record.SourceKind) > frontendRouteSourcePriority(unique[existing].SourceKind) {
+				unique[existing] = record
+			}
+			continue
+		}
+		index[routePath] = len(unique)
+		unique = append(unique, record)
+	}
+	return unique
+}
+
+func frontendRouteSourcePriority(sourceKind string) int {
+	switch strings.TrimSpace(sourceKind) {
+	case "router-get-routes", "router-options", "router-matcher", "router-current-matched",
+		"router-add-routes", "router-add-route", "react-router-provider", "react-routes-props", "react-jsx-routes":
+		return 4
+	case "history-push", "history-replace", "hashchange", "popstate", "guard-target", "guard-bypass":
+		return 3
+	case "dom-anchor":
+		return 2
+	case "location-current":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func apiAssetContext(opts *APICrawlOptions) context.Context {

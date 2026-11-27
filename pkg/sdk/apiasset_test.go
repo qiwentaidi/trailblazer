@@ -282,3 +282,20 @@ func TestBuildAPIAssetRootCandidatesKeepsSiteRootWithoutAPIRoutes(t *testing.T) 
 		t.Fatalf("API Roots = %#v, want %#v", roots, want)
 	}
 }
+
+func TestDedupeAPIAssetFrontendRoutesPrefersRouterEvidence(t *testing.T) {
+	records := []crawl.FrontendRouteRecord{
+		{Path: "https://example.test/a", SourceKind: "location-current"},
+		{Path: "https://example.test/a", SourceKind: "router-get-routes"},
+		{Path: "  ", SourceKind: "dom-anchor"},
+		{Path: "https://example.test/b", SourceKind: "dom-anchor"},
+	}
+	got := dedupeAPIAssetFrontendRoutes(records)
+	want := []crawl.FrontendRouteRecord{
+		{Path: "https://example.test/a", SourceKind: "router-get-routes"},
+		{Path: "https://example.test/b", SourceKind: "dom-anchor"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("frontend routes = %#v, want %#v", got, want)
+	}
+}
