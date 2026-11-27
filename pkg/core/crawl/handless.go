@@ -1680,6 +1680,20 @@ const routeInteractionScript = `(function () {
   function isLikelyActionText(text) {
     return !!(text && text.length <= 24 && /(query|search|filter|submit|confirm|next|refresh|import|export|download|upload|select|choose|open|more|查询|搜索|筛选|提交|确定|继续|刷新|导入|导出|下载|上传|选择|打开|更多)/i.test(text));
   }
+  function isNavigationLink(el) {
+    if (!el || !el.getAttribute) return false;
+    var tag = String(el.tagName || "").toLowerCase();
+    if (tag !== "a") return false;
+    var href = String(el.getAttribute("href") || el.href || "").trim();
+    if (!href || href === "#" || /^javascript:/i.test(href)) return false;
+    try {
+      var parsed = new URL(href, window.location.href);
+      if (parsed.origin !== window.location.origin) return false;
+      return parsed.pathname !== window.location.pathname || parsed.search !== window.location.search || parsed.hash !== window.location.hash;
+    } catch (err) {
+      return false;
+    }
+  }
   function isSameOriginLink(el) {
     if (!el || !el.getAttribute) return true;
     var href = String(el.getAttribute("href") || el.href || "").trim();
@@ -1859,6 +1873,9 @@ const routeInteractionScript = `(function () {
       if (target.disabled || target.getAttribute("aria-disabled") === "true") return false;
       if (!isVisible(target)) return false;
       if (!isSameOriginLink(target)) return false;
+      // 路由导航由外层循环负责；点击导航链接会提前离开当前页面，
+      // 导致当前路由的接口还没来得及触发。
+      if (isNavigationLink(target)) return false;
       if (isNativeFormField(target)) return false;
       if (!hasClickSignal(target)) return false;
       if (isOversizedContainer(target)) return false;

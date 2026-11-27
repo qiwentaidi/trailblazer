@@ -213,6 +213,247 @@ const spaRouteDiscoveryScriptTemplate = `(function () {
     } catch (err) {}
   }
 
+  function looksLikeReactRouteRecord(route) {
+    if (!route || typeof route !== "object") {
+      return false;
+    }
+    if (typeof route.path === "string") {
+      return true;
+    }
+    if (route.index === true) {
+      return true;
+    }
+    if (typeof route.id === "string" && Array.isArray(route.children)) {
+      return true;
+    }
+    if (typeof route.name === "string" && (Array.isArray(route.childRoutes) || Array.isArray(route.routes))) {
+      return true;
+    }
+    return false;
+  }
+
+  function reactRouteName(route) {
+    if (!route || typeof route !== "object") {
+      return "";
+    }
+    if (typeof route.name === "string") {
+      return route.name;
+    }
+    if (typeof route.id === "string") {
+      return route.id;
+    }
+    return "";
+  }
+
+  function joinReactRoutePath(parentPath, route) {
+    if (!route || typeof route !== "object") {
+      return "";
+    }
+    if (route.index === true) {
+      return parentPath || "/";
+    }
+    var rawPath = "";
+    if (typeof route.path === "string") {
+      rawPath = route.path;
+    } else if (typeof route.to === "string") {
+      rawPath = route.to;
+    } else if (typeof route.from === "string") {
+      rawPath = route.from;
+    }
+    if (!rawPath) {
+      return "";
+    }
+    return routePathFromRecord(rawPath, parentPath);
+  }
+
+  function readReactRoutes(routes, sourceKind, source, parentPath, depth) {
+    if (!Array.isArray(routes) || depth > 8) {
+      return;
+    }
+    var limit = Math.min(routes.length, 256);
+    for (var index = 0; index < limit && routes.length < maxRoutes; index++) {
+      var route = routes[index];
+      if (!looksLikeReactRouteRecord(route)) {
+        continue;
+      }
+      var fullPath = joinReactRoutePath(parentPath, route);
+      if (fullPath && fullPath !== "*") {
+        addRoute(fullPath, reactRouteName(route), sourceKind, source + "[" + index + "]");
+      }
+      var nextBase = fullPath || parentPath;
+      var childKeys = ["children", "childRoutes", "routes"];
+      for (var keyIndex = 0; keyIndex < childKeys.length; keyIndex++) {
+        var children = route[childKeys[keyIndex]];
+        if (Array.isArray(children)) {
+          readReactRoutes(children, sourceKind, source + "[" + index + "]." + childKeys[keyIndex], nextBase, depth + 1);
+        }
+      }
+    }
+  }
+
+  function readReactJSXRoutes(value, sourceKind, source, parentPath, depth) {
+    if (depth > 8 || value == null) {
+      return;
+    }
+    if (Array.isArray(value)) {
+      var limit = Math.min(value.length, 256);
+      for (var index = 0; index < limit && routes.length < maxRoutes; index++) {
+        readReactJSXRoutes(value[index], sourceKind, source + "[" + index + "]", parentPath, depth + 1);
+      }
+      return;
+    }
+    if (typeof value !== "object") {
+      return;
+    }
+    var props = value.props;
+    if (!props || typeof props !== "object") {
+      return;
+    }
+    var nextBase = parentPath;
+    if (typeof props.path === "string") {
+      nextBase = routePathFromRecord(props.path, parentPath);
+      if (nextBase && nextBase !== "*") {
+        addRoute(nextBase, "", sourceKind, source + ".props.path");
+      }
+    } else if (props.index === true) {
+      nextBase = parentPath || "/";
+      addRoute(nextBase, "", sourceKind, source + ".props.index");
+    } else if (typeof props.to === "string" && /^\/|^#\//.test(props.to)) {
+      nextBase = routePathFromRecord(props.to, parentPath);
+      if (nextBase && nextBase !== "*") {
+        addRoute(nextBase, "", sourceKind, source + ".props.to");
+      }
+    }
+    if (props.children != null) {
+      readReactJSXRoutes(props.children, sourceKind, source + ".props.children", nextBase, depth + 1);
+    }
+  }
+
+  function reactFiberTagName(tag) {
+    switch (tag) {
+      case 0: return "FunctionComponent";
+      case 1: return "ClassComponent";
+      case 3: return "HostRoot";
+      case 5: return "HostComponent";
+      case 10: return "ContextProvider";
+      case 11: return "ForwardRef";
+      case 14: return "MemoComponent";
+      case 15: return "SimpleMemoComponent";
+      default: return "fiber";
+    }
+  }
+
+  function getReactFiberProp(node) {
+    if (!node || typeof node !== "object") {
+      return "";
+    }
+    try {
+      var keys = Object.getOwnPropertyNames(node);
+      for (var index = 0; index < keys.length; index++) {
+        if (keys[index].indexOf("__reactFiber$") === 0 || keys[index].indexOf("__reactInternalInstance$") === 0) {
+          return keys[index];
+        }
+      }
+    } catch (err) {}
+    return "";
+  }
+
+  function findReactHostFibers() {
+    if (!document || !document.body) {
+      return [];
+    }
+    var roots = [];
+    var queue = [document.body];
+    var head = 0;
+    var steps = 0;
+    var visited = new Set();
+    var seenFibers = new Set();
+    while (head < queue.length && steps < 4096) {
+      var node = queue[head++];
+      steps++;
+      if (!node || visited.has(node)) {
+        continue;
+      }
+      visited.add(node);
+      if (node.nodeType === 1) {
+        var fiberProp = getReactFiberProp(node);
+        if (fiberProp && node[fiberProp] && typeof node[fiberProp] === "object" && !seenFibers.has(node[fiberProp])) {
+          seenFibers.add(node[fiberProp]);
+          roots.push(node[fiberProp]);
+        }
+      }
+      var children = node.childNodes || [];
+      for (var index = 0; index < children.length && queue.length < 8192; index++) {
+        queue.push(children[index]);
+      }
+    }
+    return roots;
+  }
+
+  function findReactFiberRoot(fiber) {
+    if (!fiber || typeof fiber !== "object") {
+      return null;
+    }
+    var current = fiber;
+    var depth = 0;
+    while (current && depth < 10000) {
+      if (current.tag === 3) {
+        if (current.stateNode && current.stateNode.current && current.stateNode.current.child) {
+          return current.stateNode.current.child;
+        }
+        return current.child || current;
+      }
+      current = current.return;
+      depth++;
+    }
+    return fiber;
+  }
+
+  function inspectReactFiberRoutes(startFiber, source) {
+    if (!startFiber || typeof startFiber !== "object") {
+      return;
+    }
+    var stack = [startFiber];
+    var seen = new Set();
+    var steps = 0;
+    while (stack.length && steps < 4096) {
+      var fiber = stack.pop();
+      steps++;
+      if (!fiber || typeof fiber !== "object" || seen.has(fiber)) {
+        continue;
+      }
+      seen.add(fiber);
+      try {
+        var props = fiber.memoizedProps || fiber.pendingProps || null;
+        var fiberSource = source + "." + reactFiberTagName(fiber.tag);
+        if (props && typeof props === "object") {
+          if (props.router && props.router.routes && Array.isArray(props.router.routes)) {
+            readReactRoutes(props.router.routes, "react-router-provider", fiberSource + ".props.router.routes", "", 0);
+          }
+          if (Array.isArray(props.routes)) {
+            readReactRoutes(props.routes, "react-routes-props", fiberSource + ".props.routes", "", 0);
+          }
+          if (props.children != null) {
+            readReactJSXRoutes(props.children, "react-jsx-routes", fiberSource + ".props.children", "", 0);
+          }
+        }
+      } catch (err) {}
+      if (fiber.child) {
+        stack.push(fiber.child);
+      }
+      if (fiber.sibling) {
+        stack.push(fiber.sibling);
+      }
+    }
+  }
+
+  function scanReactRouters() {
+    var hostFibers = findReactHostFibers();
+    for (var index = 0; index < hostFibers.length; index++) {
+      inspectReactFiberRoutes(findReactFiberRoot(hostFibers[index]), "react-root[" + index + "]");
+    }
+  }
+
   function scanRouters() {
     var candidates = [];
     function push(router, source) {
@@ -240,6 +481,9 @@ const spaRouteDiscoveryScriptTemplate = `(function () {
     }
     for (var index = 0; index < candidates.length && routes.length < maxRoutes; index++) {
       addRouterRoutes(candidates[index].router, candidates[index].source);
+    }
+    if (routes.length < maxRoutes) {
+      scanReactRouters();
     }
   }
 
