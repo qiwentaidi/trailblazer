@@ -1,0 +1,262 @@
+{
+  "info": {
+    "description": "Generated from observed runtime traffic. Field types, requiredness and examples are inferred and carry confidence markers.",
+    "title": "Nebula API extraction 2026-10-20",
+    "version": "0.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/ai/generate-shot-image": {
+      "post": {
+        "analysisStage": "anchor-slice",
+        "confidence": "high",
+        "operationId": "ops_34a9fba0d25d2f6a",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aspectRatio": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  },
+                  "style": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "requiresRuntime": [
+          "json:aspectRatio",
+          "json:prompt",
+          "json:style"
+        ],
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "POST /api/ai/generate-shot-image",
+        "unresolvedSymbols": [
+          "a",
+          "artStyle",
+          "aspectRatio",
+          "d"
+        ]
+      }
+    },
+    "/api/ai/generate-tts-voice": {
+      "post": {
+        "analysisStage": "anchor-slice",
+        "confidence": "high",
+        "operationId": "ops_e8393fa25395f6c0",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "dialogue": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  },
+                  "voiceName": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "requiresRuntime": [
+          "json:dialogue",
+          "json:voiceName"
+        ],
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "POST /api/ai/generate-tts-voice",
+        "unresolvedSymbols": [
+          "d",
+          "x"
+        ]
+      }
+    },
+    "/api/ai/script-to-storyboard": {
+      "post": {
+        "analysisStage": "anchor-slice",
+        "confidence": "high",
+        "operationId": "ops_766b6e0b63eff6bf",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "artStyle": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  },
+                  "category": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "dynamic": true,
+                    "dynamicReason": "unresolved-symbol",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "requiresRuntime": [
+          "json:artStyle",
+          "json:category",
+          "json:prompt"
+        ],
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "POST /api/ai/script-to-storyboard",
+        "unresolvedSymbols": [
+          "a",
+          "artStyle",
+          "category",
+          "d",
+          "n",
+          "x"
+        ]
+      }
+    },
+    "/auth-code": {
+      "get": {
+        "analysisStage": "anchor-slice",
+        "confidence": "medium",
+        "operationId": "ops_50d2fe02699aba80",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "GET /auth-code"
+      }
+    },
+    "/chainArrow": {
+      "get": {
+        "analysisStage": "anchor-slice",
+        "confidence": "medium",
+        "operationId": "ops_df2b85a896d5cf30",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "GET /chainArrow"
+      }
+    },
+    "/portrait_real": {
+      "delete": {
+        "analysisStage": "anchor-slice",
+        "confidence": "medium",
+        "operationId": "ops_d3f6af820bb545c0",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "DELETE /portrait_real"
+      },
+      "get": {
+        "analysisStage": "anchor-slice",
+        "confidence": "medium",
+        "operationId": "ops_dc2ca85beb998f1b",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "GET /portrait_real"
+      }
+    },
+    "/project-delete-title": {
+      "delete": {
+        "analysisStage": "full-resource",
+        "confidence": "medium",
+        "operationId": "ops_657494e59097e0b7",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "DELETE /project-delete-title"
+      }
+    },
+    "/team/my": {
+      "post": {
+        "analysisStage": "anchor-slice",
+        "confidence": "medium",
+        "operationId": "ops_00edae34d13a6829",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "POST /team/my"
+      }
+    },
+    "/v1": {
+      "get": {
+        "analysisStage": "full-resource",
+        "confidence": "medium",
+        "operationId": "ops_434655aca07654eb",
+        "responses": {
+          "default": {
+            "description": "Not observed at runtime; statically derived operation template"
+          }
+        },
+        "source": "static-js-blueprint",
+        "summary": "GET /v1"
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Inferred shared API base path; validate before using this server configuration.",
+      "url": "https://www.nebulaigc.cn"
+    }
+  ]
+}
