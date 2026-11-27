@@ -10,6 +10,9 @@ import (
 	"github.com/qiwentaidi/trailblazer/pkg/core/vuln"
 )
 
+// defaultLFIParamKeywords 是未配置参数关键词时使用的默认词表。
+var defaultLFIParamKeywords = []string{"file", "path", "filepath"}
+
 // LFIResult 表示 LFI 测试结果
 type LFIResult struct {
 	Vulnerable bool   `json:"vulnerable"`
@@ -35,7 +38,7 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 	hasRelevantParam := false
 	paramKeywords := cfg.ParamKeywords
 	if len(paramKeywords) == 0 {
-		paramKeywords = []string{"file", "path", "filepath"}
+		paramKeywords = defaultLFIParamKeywords
 	}
 
 	if apiReq.Params != nil {
@@ -142,20 +145,54 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 	}, nil
 }
 
-// injectLFIPayload 将载荷注入到 API 请求中（使用配置的参数关键词）
+// injectLFIPayload 将载荷注入到 API 请求中（使用配置的参数关键词）。
+//
+// 目标 URL 来自外部采集，可能包含 net/url 拒绝的字符（例如路径中的裸 "%"
+// 或控制字符）。这里既不能忽略 url.Parse 的错误直接解引用返回的 *url.URL，
+// 也不能因为解析失败就跳过注入：先对可修复的字符做最小转义；完全无法解析
+// 时仍拆出查询串并保留调用方已传入的参数，让畸形 URL 目标继续进入探测流程。
 func injectLFIPayload(apiReq structs.APIRequest, payload string, paramKeywords []string) structs.APIRequest {
 	modifiedReq := apiReq
-	u, _ := url.Parse(modifiedReq.URL)
-	if u.RawQuery != "" {
-		param, _ := url.ParseQuery(u.RawQuery)
-		modifiedReq.Params = param
+	// 深拷贝，避免注入时改写调用方共享的 Params。
+	modifiedReq.Params = cloneURLValues(apiReq.Params)
+
+	rawURL := trimControlChars(modifiedReq.URL)
+	modifiedReq.URL = rawURL
+
+	var rawQuery string
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		if repaired := escapeInvalidURLBytes(rawURL); repaired != rawURL {
+			if repairedURL, repairedErr := url.Parse(repaired); repairedErr == nil {
+				u, err = repairedURL, nil
+				modifiedReq.URL = repairedURL.String()
+			}
+		}
+	}
+	switch {
+	case err == nil && u != nil && u.RawQuery != "":
+		rawQuery = u.RawQuery
 		u.RawQuery = ""
 		modifiedReq.URL = u.String()
+	case err != nil || u == nil:
+		// 整个 URL 无法解析时，至少保留 "?" 之后的查询串，配合显式 Params
+		// 继续注入，而不是在解析阶段放弃探测。
+		if base, query, found := strings.Cut(rawURL, "?"); found {
+			modifiedReq.URL = base
+			rawQuery = query
+		}
+	}
+
+	if rawQuery != "" {
+		// ParseQuery 遇到非法转义时仍会返回已成功解析的参数；显式 Params
+		// 优先于 URL 中的同名参数，避免覆盖调用方传入的 fuzz 目标。
+		queryParams, _ := url.ParseQuery(rawQuery)
+		modifiedReq.Params = mergeURLValues(queryParams, modifiedReq.Params)
 	}
 
 	// 使用配置的参数关键词，如果为空则使用默认值
 	if len(paramKeywords) == 0 {
-		paramKeywords = []string{"file", "path", "filepath"}
+		paramKeywords = defaultLFIParamKeywords
 	}
 
 	// 检查是否有包含关键词的参数
@@ -189,6 +226,72 @@ func injectLFIPayload(apiReq structs.APIRequest, payload string, paramKeywords [
 		}
 	}
 	return modifiedReq
+}
+
+// cloneURLValues 返回参数表的深拷贝，避免注入时修改调用方共享的 map。
+func cloneURLValues(values url.Values) url.Values {
+	if values == nil {
+		return nil
+	}
+	cloned := make(url.Values, len(values))
+	for key, items := range values {
+		cloned[key] = append([]string(nil), items...)
+	}
+	return cloned
+}
+
+// mergeURLValues 合并两组参数，override 中的同名参数优先。
+func mergeURLValues(base, override url.Values) url.Values {
+	if len(base) == 0 {
+		return override
+	}
+	merged := make(url.Values, len(base)+len(override))
+	for key, items := range base {
+		merged[key] = append([]string(nil), items...)
+	}
+	for key, items := range override {
+		merged[key] = append([]string(nil), items...)
+	}
+	return merged
+}
+
+// trimControlChars 去掉 URL 两端的控制字符（换行、制表符等）。
+func trimControlChars(raw string) string {
+	return strings.TrimFunc(raw, func(r rune) bool {
+		return r < 0x20 || r == 0x7f
+	})
+}
+
+const upperHexDigits = "0123456789ABCDEF"
+
+// escapeInvalidURLBytes 将 net/url 不接受的裸 "%" 和控制字符转义为合法的
+// 百分号编码，其余字节保持不变。
+func escapeInvalidURLBytes(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case c == '%' && !hasURLHexEscape(raw[i:]):
+			b.WriteString("%25")
+		case c < 0x20 || c == 0x7f:
+			b.WriteByte('%')
+			b.WriteByte(upperHexDigits[c>>4])
+			b.WriteByte(upperHexDigits[c&0x0f])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// hasURLHexEscape 判断 remaining 是否以 "%" + 两个十六进制字符开头。
+func hasURLHexEscape(remaining string) bool {
+	return len(remaining) >= 3 && isHexByte(remaining[1]) && isHexByte(remaining[2])
+}
+
+func isHexByte(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
 // isLFIResponse 检查响应是否表明 LFI 成功（使用配置的匹配关键词）

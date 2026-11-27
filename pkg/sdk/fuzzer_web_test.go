@@ -37,6 +37,31 @@ func TestLFIFuzzerDetectsFileRead(t *testing.T) {
 	}
 }
 
+func TestLFIFuzzerHandlesMalformedPathTemplate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "..") {
+			w.Write([]byte("root:x:0:0:root:/root:/bin/bash"))
+			return
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	fuzzer := NewLFIFuzzer(LFIConfig{Enabled: true})
+	findings := fuzzer.Fuzz(crawl.OperationSpec{
+		ID:           "ops_lfi_malformed_url",
+		Origin:       srv.URL,
+		Method:       "GET",
+		PathTemplate: "/api/%zz/download",
+		Params: []crawl.OperationSpecParam{
+			{Name: "file", Location: "query", Value: "report.pdf"},
+		},
+	})
+	if len(findings) != 1 {
+		t.Fatalf("malformed path template should still be probed, got %+v", findings)
+	}
+}
+
 func TestSSRFFuzzerDetectsFileSchemeFetch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Query().Get("url"), "file:///etc/passwd") {
