@@ -107,6 +107,7 @@ go test ./pkg/core/crawl ./pkg/sdk
 
 - 同源 `redirect?to=https://...` 和 `window.open` 外部地址被阻止；
 - 任意带 `href` 的元素（包括 `mat-list-item` 这类自定义元素）都会做同源/绝对 URL 检查；
+- 直接 `location.href = "https://..."` 的顶层 Document 跳转由 CDP Fetch 拦截，并 302 回目标域；
 - `.md`、`.json` 等静态文件和带绝对 URL 的 query 不再作为页面路由。
 
 补充本地 React Router 7 + `createBrowserRouter` 验证：fiber 中的 `router.routes` 发现 6 条路由，未出现在 DOM 的 `/hidden` 被遍历并抓到 `/api/hidden`；`/orders/:id` 只记录不导航。页面级 fiber 扫描限制在 4096 步/8 层深度。
@@ -115,7 +116,7 @@ go test ./pkg/core/crawl ./pkg/sdk
 
 点击策略已改为跳过会改变路由的普通导航链接，避免提前离开当前路由导致接口漏采；Juice Shop 复测为 50.5s、10 条路由、12 个 REST 接口，仍覆盖 Feedbacks/memories/whoami。
 
-已知限制：React 路由提取依赖 fiber 中可访问的 RouterProvider/Route props，未挂载的懒加载路由仍可能漏；直接设置 `location.href` 的外跳仍可能绕过页面级守卫；路由遍历成本约为关闭时的 3 倍；路由探索已按剩余时间收紧预算，SDK 默认 35 秒 RuntimeTimeout 下仍建议按目标调整 `MaxExploreRoutes`/`RouteInteractionWait`。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
+已知限制：React 路由提取依赖 fiber 中可访问的 RouterProvider/Route props，未挂载的懒加载路由仍可能漏；子 frame/Service Worker/下载类外跳不在当前拦截范围；CDP Fetch 拦截会给自定义顶层导航带来少量延迟；路由遍历成本约为关闭时的 3 倍；路由探索已按剩余时间收紧预算，SDK 默认 35 秒 RuntimeTimeout 下仍建议按目标调整 `MaxExploreRoutes`/`RouteInteractionWait`。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
 
 ## OpenAPI 导出
 
