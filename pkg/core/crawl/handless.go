@@ -437,13 +437,14 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 				}))
 
 				mu.Lock()
-				defer mu.Unlock()
 				if ctx.Err() != nil {
+					mu.Unlock()
 					return
 				}
 
 				record, ok := requestMap[requestID]
 				if !ok || finalizedRequest[requestID] {
+					mu.Unlock()
 					return
 				}
 
@@ -459,9 +460,22 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 				if responseErr == nil && isAPIResource(record) && strings.TrimSpace(record.ResponseBody) == "" {
 					logEmptyAPIResponseBody(requestID, record, len(responseBody))
 				}
-				capturePageProvenance(ctx, provenanceTracker, record.RequestID, record.RequestBody, record.URL)
-				record.Provenance = append(record.Provenance, provenanceTracker.Provenance(record.RequestID)...)
+				provenanceRequestID := record.RequestID
+				provenanceBody := record.RequestBody
+				provenanceURL := record.URL
+				mu.Unlock()
 
+				// 浏览器求值可能较慢，不能持有采集锁执行，否则会阻塞
+				// 后续网络事件和响应体 worker。
+				capturePageProvenance(ctx, provenanceTracker, provenanceRequestID, provenanceBody, provenanceURL)
+
+				mu.Lock()
+				defer mu.Unlock()
+				record, ok = requestMap[requestID]
+				if !ok || finalizedRequest[requestID] {
+					return
+				}
+				record.Provenance = append(record.Provenance, provenanceTracker.Provenance(provenanceRequestID)...)
 				appendAPIRecord(apiRecordSet, &apiRecords, record)
 				finalizedRequest[requestID] = true
 				emitCaptureUpdateLocked(options.OnUpdate, networks, apiRecords, protocolTraces, frontendRoutes)

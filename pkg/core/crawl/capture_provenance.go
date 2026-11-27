@@ -28,7 +28,7 @@ func capturePageProvenance(ctx context.Context, tracker *ParameterProvenanceTrac
 		return
 	}
 	var events []browserProvenanceEvent
-	if err := chromedp.Evaluate(`(window.__trailblazerProvenance||[])`, &events).Do(ctx); err == nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(window.__trailblazerProvenance||[])`, &events)); err == nil {
 		for _, e := range events {
 			at := time.UnixMilli(e.TS)
 			if at.IsZero() {
@@ -43,7 +43,7 @@ func capturePageProvenance(ctx context.Context, tracker *ParameterProvenanceTrac
 		}
 	}
 	var current []browserProvenanceEvent
-	if err := chromedp.Evaluate(`(()=>{const a=[];for(const e of document.querySelectorAll('input,textarea,select'))a.push({kind:'dom',selector:e.id?'#'+e.id:'',fieldName:e.name||e.id||'',value:String(e.value||''),ts:Date.now()});for(const k of ['localStorage','sessionStorage']){try{const s=window[k];for(let i=0;i<s.length;i++){const key=s.key(i);a.push({kind:'storage',storageKind:k,key:key,value:String(s.getItem(key)||''),ts:Date.now()})}}catch(_){}}return a})()`, &current).Do(ctx); err == nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const a=[];for(const e of document.querySelectorAll('input,textarea,select'))a.push({kind:'dom',selector:e.id?'#'+e.id:'',fieldName:e.name||e.id||'',value:String(e.value||''),ts:Date.now()});for(const k of ['localStorage','sessionStorage']){try{const s=window[k];for(let i=0;i<s.length;i++){const key=s.key(i);a.push({kind:'storage',storageKind:k,key:key,value:String(s.getItem(key)||''),ts:Date.now()})}}catch(_){}}return a})()`, &current)); err == nil {
 		events = append(events, current...)
 		for _, e := range current {
 			at := time.UnixMilli(e.TS)

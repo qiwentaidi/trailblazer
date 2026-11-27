@@ -49,7 +49,9 @@ func TestCaptureNetworkActivityCollectsDOMStorageAndResponseProvenance(t *testin
 	for _, p := range target.Provenance {
 		seen[p.SourceType] = true
 	}
-	if !seen[SourcePreviousResponse] {
-		t.Fatalf("sources = %+v", seen)
+	for _, want := range []ProvenanceSourceType{SourceDOMInput, SourceLocalStorage, SourcePreviousResponse} {
+		if !seen[want] {
+			t.Fatalf("sources = %+v, want %s", seen, want)
+		}
 	}
 }
