@@ -28,6 +28,9 @@ func TestSpaRouteDiscoveryScriptInstallsHistoryAndAnchorHooks(t *testing.T) {
 		`"dom-anchor"`,
 		`dangerousPathPattern`,
 		`location-current`,
+		`router-get-routes`,
+		`window.__VUE_ROUTER__`,
+		`window.open`,
 	}
 	for _, snippet := range required {
 		if !strings.Contains(script, snippet) {
@@ -84,6 +87,7 @@ const spaRouteCaptureTestPage = `<!doctype html>
     <a id="reports-link" href="/reports">Reports</a>
     <a id="external-link" href="__EXTERNAL__/out">External</a>
     <a id="redirect-link" href="/redirect?to=__EXTERNAL__/out">Redirect</a>
+    <div id="div-external" class="ant-btn" role="button" tabindex="0" href="__EXTERNAL__/div" onclick="window.location.href=this.getAttribute('href')">External Div</div>
     <script>
       (function () {
         function call(path) {
@@ -199,6 +203,46 @@ func TestCaptureNetworkActivityExploresSpaRoutes(t *testing.T) {
 	}
 	if !stackFound {
 		t.Fatalf("expected runtime call stack on /api/dashboard record, got %+v", records)
+	}
+}
+
+func TestCaptureNetworkActivityDiscoversVueRouterTable(t *testing.T) {
+	const page = `<!doctype html><html><body><div id="app"></div><script>
+window.__VUE_ROUTER__ = { getRoutes: function () { return [
+  {path: "/settings", name: "settings", children: [{path: "preferences", name: "preferences"}]},
+  {path: "/orders/:id", name: "order"}
+]; } };
+</script></body></html>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, page)
+	}))
+	defer server.Close()
+
+	_, _, _, routes := CaptureNetworkActivityWithOptions(server.URL+"/", CaptureOptions{
+		BrowserNoSandbox:    true,
+		InitialWait:         time.Second,
+		PostInteractionWait: time.Second,
+		Timeout:             15 * time.Second,
+	})
+	if len(routes) == 0 {
+		t.Skip("chromedp runtime unavailable in this environment")
+	}
+	byPath := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		byPath[route.Path] = true
+	}
+	for _, suffix := range []string{"/settings", "/settings/preferences", "/orders/:id"} {
+		found := false
+		for routePath := range byPath {
+			if strings.HasSuffix(strings.TrimRight(routePath, "/"), suffix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected router route %s, got %+v", suffix, routes)
+		}
 	}
 }
 

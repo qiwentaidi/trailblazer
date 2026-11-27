@@ -83,6 +83,50 @@ const spaRouteDiscoveryScriptTemplate = `(function () {
     addRoute(window.location.href, "", sourceKind, source);
   }
 
+  function isSameOriginURL(value) {
+    try {
+      var parsed = new URL(String(value || ""), window.location.href);
+      return parsed.origin === (targetOrigin || window.location.origin);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // 扫描器只应在目标域内导航；对 window.open 和带 href 的任意元素做兜底，
+  // 避免业务按钮/菜单把浏览器带到外部站点后污染采集结果。
+  if (typeof window.open === "function") {
+    var originalOpen = window.open;
+    window.open = function (url) {
+      if (url && !isSameOriginURL(url)) {
+        return null;
+      }
+      return originalOpen.apply(window, arguments);
+    };
+  }
+
+  document.addEventListener("click", function (event) {
+    var node = event.target;
+    var holder = node && node.closest ? node.closest("[href]") : null;
+    if (!holder) {
+      return;
+    }
+    var href = String(holder.getAttribute("href") || holder.href || "").trim();
+    if (!href || href === "#" || /^javascript:/i.test(href)) {
+      return;
+    }
+    var blocked = false;
+    try {
+      var parsed = new URL(href, window.location.href);
+      blocked = !isSameOriginURL(parsed.href) || /https?%3a%2f%2f|https?:\/\//i.test(parsed.search || "");
+    } catch (err) {
+      blocked = true;
+    }
+    if (blocked) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
   var historySourceKinds = {pushState: "history-push", replaceState: "history-replace"};
   ["pushState", "replaceState"].forEach(function (methodName) {
     var original = window.history && window.history[methodName];
@@ -105,8 +149,103 @@ const spaRouteDiscoveryScriptTemplate = `(function () {
     addCurrentRoute("hashchange", "hashchange");
   }, true);
 
+  function routePathFromRecord(record, parentPath) {
+    var routePath = "";
+    if (typeof record === "string") {
+      routePath = record;
+    } else if (record && typeof record.path === "string") {
+      routePath = record.path;
+    } else if (record && typeof record.fullPath === "string") {
+      routePath = record.fullPath;
+    } else if (record && typeof record.to === "string") {
+      routePath = record.to;
+    }
+    routePath = String(routePath || "").trim();
+    if (!routePath || routePath === "*") {
+      return "";
+    }
+    if (routePath.charAt(0) !== "/") {
+      if (!parentPath || parentPath === "/") {
+        routePath = "/" + routePath.replace(/^\/+/, "");
+      } else {
+        routePath = parentPath.replace(/\/+$/, "") + "/" + routePath.replace(/^\/+/, "");
+      }
+    }
+    return routePath.replace(/\/{2,}/g, "/");
+  }
+
+  function addRouteTree(records, sourceKind, source, parentPath, depth) {
+    if (!records || typeof records.length !== "number" || depth > 6) {
+      return;
+    }
+    var limit = Math.min(records.length, 256);
+    for (var index = 0; index < limit && routes.length < maxRoutes; index++) {
+      var record = records[index];
+      var routePath = routePathFromRecord(record, parentPath);
+      if (routePath) {
+        var routeName = record && typeof record.name === "string" ? record.name : "";
+        addRoute(routePath, routeName, sourceKind, source + "[" + index + "]");
+      }
+      if (record && Array.isArray(record.children)) {
+        addRouteTree(record.children, sourceKind, source + "[" + index + "].children", routePath || parentPath, depth + 1);
+      }
+    }
+  }
+
+  function addRouterRoutes(router, source) {
+    if (!router || typeof router !== "object") {
+      return;
+    }
+    try {
+      if (typeof router.getRoutes === "function") {
+        addRouteTree(router.getRoutes(), "router-get-routes", source + ".getRoutes()", "", 0);
+      }
+    } catch (err) {}
+    try {
+      if (router.options && Array.isArray(router.options.routes)) {
+        addRouteTree(router.options.routes, "router-options", source + ".options.routes", "", 0);
+      }
+    } catch (err) {}
+    try {
+      if (router.matcher && typeof router.matcher.getRoutes === "function") {
+        addRouteTree(router.matcher.getRoutes(), "router-matcher", source + ".matcher.getRoutes()", "", 0);
+      }
+    } catch (err) {}
+  }
+
+  function scanRouters() {
+    var candidates = [];
+    function push(router, source) {
+      if (router && typeof router === "object") {
+        candidates.push({router: router, source: source});
+      }
+    }
+    push(window.__VUE_ROUTER__, "window.__VUE_ROUTER__");
+    push(window.__vue_router__, "window.__vue_router__");
+    push(window.router, "window.router");
+    var roots = ["#app", "#root", "[data-v-app]"];
+    for (var rootIndex = 0; rootIndex < roots.length; rootIndex++) {
+      try {
+        var nodes = document.querySelectorAll(roots[rootIndex]);
+        for (var nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+          var node = nodes[nodeIndex];
+          if (node.__vue_app__ && node.__vue_app__.config && node.__vue_app__.config.globalProperties) {
+            push(node.__vue_app__.config.globalProperties.$router, roots[rootIndex] + ".__vue_app__.$router");
+          }
+          if (node.__vue__ && node.__vue__.$router) {
+            push(node.__vue__.$router, roots[rootIndex] + ".__vue__.$router");
+          }
+        }
+      } catch (err) {}
+    }
+    for (var index = 0; index < candidates.length && routes.length < maxRoutes; index++) {
+      addRouterRoutes(candidates[index].router, candidates[index].source);
+    }
+  }
+
   function scanAnchors() {
     addCurrentRoute("location-current", "location.href");
+    scanRouters();
     try {
       var anchors = document.querySelectorAll("a[href]");
       for (var index = 0; index < anchors.length && routes.length < maxRoutes; index++) {

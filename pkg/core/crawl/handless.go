@@ -389,10 +389,6 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 				record.ContentType = strings.TrimSpace(record.RequestHeaders["Content-Type"])
 			}
 			mu.Unlock()
-			if strings.HasPrefix(strings.ToLower(ev.Response.MimeType), "application/json") {
-				// Response bodies are linked after capture completes, when CDP
-				// provides the body. The event itself establishes the request ID.
-			}
 
 		case *network.EventLoadingFinished:
 			// Only XHR/fetch responses are API evidence. Capturing every static

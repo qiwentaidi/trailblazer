@@ -3,7 +3,7 @@ package crawl
 import (
 	"context"
 	"encoding/json"
-	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,7 +84,7 @@ func observeResponseJSONFields(tracker *ParameterProvenanceTracker, requestID, b
 			}
 		case []any:
 			for i, n := range x {
-				walk(path+"["+string(rune('0'+i))+"]", n)
+				walk(path+"["+strconv.Itoa(i)+"]", n)
 			}
 		default:
 			if s, ok := x.(string); ok && s != "" {
@@ -93,12 +93,4 @@ func observeResponseJSONFields(tracker *ParameterProvenanceTracker, requestID, b
 		}
 	}
 	walk("", value)
-}
-
-func provenanceQueryValues(rawURL string) url.Values {
-	parsed, _ := url.Parse(rawURL)
-	if parsed == nil {
-		return nil
-	}
-	return parsed.Query()
 }
