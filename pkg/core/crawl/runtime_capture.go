@@ -203,6 +203,28 @@ func attachRuntimeCallStacks(records []NetworkRecord, calls []runtimeBrowserCall
 	}
 }
 
+func originOfURL(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func sameURLOrigin(rawURL, origin string) bool {
+	if strings.TrimSpace(origin) == "" {
+		return true
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	if parsed.Scheme == "" && parsed.Host == "" {
+		return true
+	}
+	return strings.EqualFold(parsed.Scheme+"://"+parsed.Host, origin)
+}
+
 func runtimeCallKey(method, rawURL string) string {
 	normalizedMethod := strings.ToUpper(strings.TrimSpace(method))
 	if normalizedMethod == "" {

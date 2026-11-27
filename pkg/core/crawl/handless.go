@@ -5,14 +5,17 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/security"
@@ -295,6 +298,9 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 	finalizedRequest := make(map[network.RequestID]bool)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	var mainFrameID atomic.Value
+	var blockedExternalNavigations atomic.Int32
+	targetOrigin := originOfURL(url)
 	provenanceTracker := NewParameterProvenanceTracker(15 * time.Second)
 	responseBodySlots := make(chan struct{}, maxConcurrentResponseBodyCaptures)
 
@@ -332,6 +338,33 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 
 	chromedp.ListenTarget(ctx, func(ev interface{}) {
 		switch ev := ev.(type) {
+		case *page.EventFrameNavigated:
+			if ev.Frame != nil && ev.Frame.ParentID == "" {
+				mainFrameID.Store(string(ev.Frame.ID))
+			}
+
+		case *fetch.EventRequestPaused:
+			if ev.Request == nil {
+				return
+			}
+			paused := ev
+			go func() {
+				mainFrame, _ := mainFrameID.Load().(string)
+				isTopLevelDocument := paused.ResourceType == network.ResourceTypeDocument &&
+					mainFrame != "" && string(paused.FrameID) == mainFrame
+				if isTopLevelDocument && !sameURLOrigin(paused.Request.URL, targetOrigin) {
+					fmt.Printf("[信息] 阻止顶层外跳 url=%s target=%s\n", paused.Request.URL, targetOrigin)
+					if blockedExternalNavigations.Add(1) > 3 {
+						_ = chromedp.Run(ctx, fetch.FailRequest(paused.RequestID, network.ErrorReasonBlockedByClient))
+						return
+					}
+					_ = chromedp.Run(ctx, fetch.FulfillRequest(paused.RequestID, http.StatusFound).
+						WithResponseHeaders([]*fetch.HeaderEntry{{Name: "Location", Value: url}}))
+					return
+				}
+				_ = chromedp.Run(ctx, fetch.ContinueRequest(paused.RequestID))
+			}()
+
 		case *network.EventRequestWillBeSent:
 			if !isHTTPURL(ev.Request.URL) {
 				return
@@ -525,6 +558,12 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 	actions = append(actions,
 		security.SetIgnoreCertificateErrors(true),
 		network.Enable(),
+		page.Enable(),
+		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{
+			URLPattern:   "*",
+			ResourceType: network.ResourceTypeDocument,
+			RequestStage: fetch.RequestStageRequest,
+		}}),
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			return emulation.SetUserAgentOverride(defaultCaptureUserAgent).
 				WithAcceptLanguage(defaultCaptureLanguage).

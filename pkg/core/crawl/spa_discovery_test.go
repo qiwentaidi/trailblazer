@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -338,6 +339,50 @@ func TestRouteExplorationLimitFitsRemainingBudget(t *testing.T) {
 	for _, tc := range cases {
 		if got := routeExplorationLimit(tc.remaining, tc.maxRoutes, tc.wait, tc.postWait); got != tc.wantRoutes {
 			t.Fatalf("%s: routeExplorationLimit() = %d, want %d", tc.name, got, tc.wantRoutes)
+		}
+	}
+}
+
+func TestCaptureNetworkActivityBlocksTopLevelLocationNavigation(t *testing.T) {
+	var externalHits atomic.Int32
+	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		externalHits.Add(1)
+		_, _ = w.Write([]byte("external"))
+	}))
+	defer external.Close()
+
+	var targetHits atomic.Int32
+	const page = `<!doctype html><html><body><script>
+if (!sessionStorage.getItem("trailblazer-blocked-once")) {
+  sessionStorage.setItem("trailblazer-blocked-once", "1");
+  setTimeout(function () { location.href = "__EXTERNAL__/out"; }, 300);
+}
+</script></body></html>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, strings.ReplaceAll(page, "__EXTERNAL__", external.URL))
+	}))
+	defer server.Close()
+
+	_, records, _, _ := CaptureNetworkActivityWithOptions(server.URL+"/", CaptureOptions{
+		BrowserNoSandbox:    true,
+		InitialWait:         1500 * time.Millisecond,
+		PostInteractionWait: time.Second,
+		Timeout:             15 * time.Second,
+	})
+	if targetHits.Load() == 0 {
+		t.Skip("chromedp runtime unavailable in this environment")
+	}
+	if got := externalHits.Load(); got != 0 {
+		t.Fatalf("top-level location.href escaped to external origin %d time(s)", got)
+	}
+	if got := targetHits.Load(); got < 2 {
+		t.Fatalf("expected target page to be reloaded after blocked navigation, hits=%d", got)
+	}
+	for _, record := range records {
+		if strings.Contains(record.URL, external.URL) {
+			t.Fatalf("external request should not be captured: %q", record.URL)
 		}
 	}
 }
