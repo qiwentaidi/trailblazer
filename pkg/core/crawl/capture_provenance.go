@@ -12,7 +12,7 @@ import (
 
 const parameterProvenanceBrowserScript = `(function(){try{
   window.__trailblazerProvenance=window.__trailblazerProvenance||[];
-  function record(e){try{window.__trailblazerProvenance.push(e)}catch(_){} }
+  function record(e){try{window.__trailblazerProvenance.push(e);if(window.__trailblazerProvenance.length>1000){window.__trailblazerProvenance.splice(0,window.__trailblazerProvenance.length-1000)}}catch(_){} }
   document.addEventListener('input',function(e){var t=e.target;if(t&&t.matches&&t.matches('input,textarea,select'))record({kind:'dom',selector:t.id?'#'+t.id:(t.name?'[name="'+t.name+'"]':''),fieldName:t.name||t.id||'',value:String(t.value||''),ts:Date.now()})},true);
   document.addEventListener('change',function(e){var t=e.target;if(t&&t.matches&&t.matches('input,textarea,select'))record({kind:'dom',selector:t.id?'#'+t.id:(t.name?'[name="'+t.name+'"]':''),fieldName:t.name||t.id||'',value:String(t.value||''),ts:Date.now()})},true);
   ['localStorage','sessionStorage'].forEach(function(kind){try{var s=window[kind],orig=s.setItem;s.setItem=function(k,v){record({kind:'storage',storageKind:kind,key:String(k),value:String(v),ts:Date.now()});return orig.apply(this,arguments)};var get=s.getItem;s.getItem=function(k){var v=get.apply(this,arguments);if(v!==null)record({kind:'storage',storageKind:kind,key:String(k),value:String(v),ts:Date.now()});return v}}catch(_){} });
@@ -28,7 +28,16 @@ func capturePageProvenance(ctx context.Context, tracker *ParameterProvenanceTrac
 		return
 	}
 	var events []browserProvenanceEvent
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(window.__trailblazerProvenance||[])`, &events)); err == nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function () {
+  var all = window.__trailblazerProvenance || [];
+  var cursor = window.__trailblazerProvenanceCursor || 0;
+  if (cursor > all.length) {
+    cursor = 0;
+  }
+  var fresh = all.slice(cursor);
+  window.__trailblazerProvenanceCursor = all.length;
+  return fresh;
+})()`, &events)); err == nil {
 		for _, e := range events {
 			at := time.UnixMilli(e.TS)
 			if at.IsZero() {

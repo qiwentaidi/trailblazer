@@ -318,3 +318,26 @@ func TestSameOriginAsEntryRejectsExternalRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteExplorationLimitFitsRemainingBudget(t *testing.T) {
+	cases := []struct {
+		name       string
+		remaining  time.Duration
+		maxRoutes  int
+		wait       time.Duration
+		postWait   time.Duration
+		wantRoutes int
+	}{
+		{"plenty of time", 30 * time.Second, 8, 2 * time.Second, 6 * time.Second, 6},
+		{"too little time", 5 * time.Second, 8, 2 * time.Second, 0, 0},
+		{"max routes wins", 20 * time.Second, 3, 2 * time.Second, 0, 3},
+		{"short wait", 10 * time.Second, 8, time.Second, 500 * time.Millisecond, 3},
+		{"no budget", time.Minute, 0, time.Second, time.Second, 0},
+		{"expired", 0, 8, time.Second, time.Second, 0},
+	}
+	for _, tc := range cases {
+		if got := routeExplorationLimit(tc.remaining, tc.maxRoutes, tc.wait, tc.postWait); got != tc.wantRoutes {
+			t.Fatalf("%s: routeExplorationLimit() = %d, want %d", tc.name, got, tc.wantRoutes)
+		}
+	}
+}

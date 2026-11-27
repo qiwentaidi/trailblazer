@@ -829,6 +829,35 @@ type routeInteractionResult struct {
 	SkippedButtons []string `json:"skippedButtons"`
 }
 
+// routeExplorationLimit 根据剩余时间估算还能安全探索多少条路由。
+// 每条路由预留一次导航加两段交互等待；剩余不足一条时直接放弃探索，
+// 把时间留给结果收集和响应体 worker。
+func routeExplorationLimit(remaining time.Duration, maxRoutes int, wait, postInteractionWait time.Duration) int {
+	if maxRoutes <= 0 || remaining <= 0 {
+		return 0
+	}
+	reserve := time.Second
+	if postInteractionWait > 0 && postInteractionWait < reserve {
+		reserve = postInteractionWait
+	}
+	usable := remaining - reserve
+	if usable <= 0 {
+		return 0
+	}
+	perRoute := 2*wait + 500*time.Millisecond
+	if perRoute <= 0 {
+		perRoute = 2 * time.Second
+	}
+	limit := int(usable / perRoute)
+	if limit < 1 {
+		return 0
+	}
+	if limit > maxRoutes {
+		limit = maxRoutes
+	}
+	return limit
+}
+
 func sameOriginAsEntry(entryURL, candidateURL string) bool {
 	entry, err := url.Parse(strings.TrimSpace(entryURL))
 	if err != nil || entry.Scheme == "" || entry.Host == "" {
@@ -858,6 +887,17 @@ func frontendRouteInteractionAction(entryURL string, options CaptureOptions, rou
 		wait := options.RouteInteractionWait
 		if wait <= 0 {
 			wait = 2 * time.Second
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			limit := routeExplorationLimit(remaining, maxRoutes, wait, options.PostInteractionWait)
+			if limit < maxRoutes {
+				fmt.Printf("[信息] 前端路由动态采集预算收紧 remaining=%s routes=%d->%d\n", remaining.Round(time.Second), maxRoutes, limit)
+				maxRoutes = limit
+			}
+			if maxRoutes <= 0 {
+				return nil
+			}
 		}
 
 		fmt.Printf("[信息] 前端路由动态采集开始 entry=%s known_routes=%d max_routes=%d max_clicks=%d\n", entryURL, len(routeProvider()), maxRoutes, maxClicks)
