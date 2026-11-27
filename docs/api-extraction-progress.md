@@ -27,7 +27,7 @@ Trailblazer 的接口提取以运行时网络捕获为主，以完整 JavaScript
 
 同时把浏览器求值移出采集互斥锁，避免阻塞后续网络事件和响应体 worker。浏览器 e2e 现在强制要求 `dom-input`、`local-storage`、`previous-response` 三类来源同时出现。
 
-仍可优化：页面事件队列目前是重复读取而不是带游标消费，长时间页面可能重复观察；后续可加读取游标。
+补充：页面事件读取已加游标，并且队列上限 1000 条；每次请求只消费新增事件，避免重复观察和长页面内存增长。
 
 ### P1：重放上下文
 
@@ -48,7 +48,7 @@ Trailblazer 的接口提取以运行时网络捕获为主，以完整 JavaScript
 ## 阶段性实施计划
 
 - **阶段一（已完成）**：统一数据结构、增强请求捕获、原始请求重放、基础单元测试。
-- **阶段二（基础完成）**：参数来源追踪已接入动态捕获，DOM/storage/前序响应端到端关联通过；后续补事件游标和长期稳定性。
+- **阶段二（基础完成）**：参数来源追踪已接入动态捕获，DOM/storage/前序响应端到端关联通过；后续补长期稳定性。
 - **阶段三（待实施）**：捕获浏览器会话内动态重放；加入重放结果、响应体和失败原因的结构化输出。
 - **阶段四（待实施）**：静态分析总预算、并发上限、取消传播和大 bundle 性能基准；以预算内完成为验收条件。
 - **阶段五（待实施）**：Nebula 等真实目标回归，比较运行时接口、静态接口和 SDK 最终输出，确认不存在明显漏采和长时间高 CPU。
@@ -87,7 +87,7 @@ go test ./pkg/core/crawl ./pkg/sdk
 - 总耗时和 CPU 峰值；
 - 对每个接口是否能够生成原始请求重放结果。
 
-文档状态：阶段一完成；阶段二基础关联已验收，事件游标与长期稳定性待补；阶段三至五待继续推进。
+文档状态：阶段一完成；阶段二基础关联已验收，长期稳定性待补；阶段三至五待继续推进。
 
 ## SPA 路由发现回归（2026-11-27）
 
@@ -115,7 +115,7 @@ go test ./pkg/core/crawl ./pkg/sdk
 
 点击策略已改为跳过会改变路由的普通导航链接，避免提前离开当前路由导致接口漏采；Juice Shop 复测为 50.5s、10 条路由、12 个 REST 接口，仍覆盖 Feedbacks/memories/whoami。
 
-已知限制：React 路由提取依赖 fiber 中可访问的 RouterProvider/Route props，未挂载的懒加载路由仍可能漏；直接设置 `location.href` 的外跳仍可能绕过页面级守卫；路由遍历成本约为关闭时的 3 倍，SDK 默认 35 秒 RuntimeTimeout 可能在路由较多时截断。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
+已知限制：React 路由提取依赖 fiber 中可访问的 RouterProvider/Route props，未挂载的懒加载路由仍可能漏；直接设置 `location.href` 的外跳仍可能绕过页面级守卫；路由遍历成本约为关闭时的 3 倍；路由探索已按剩余时间收紧预算，SDK 默认 35 秒 RuntimeTimeout 下仍建议按目标调整 `MaxExploreRoutes`/`RouteInteractionWait`。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
 
 ## OpenAPI 导出
 
