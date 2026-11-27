@@ -16,7 +16,7 @@ Trailblazer 的接口提取以运行时网络捕获为主，以完整 JavaScript
 | 原始请求浏览器重放 | 已完成 | `pkg/core/crawl/browser_replay.go` | 保留方法、URL、请求头和请求体，通过带 Cookie 的浏览器上下文执行 fetch；过滤浏览器不应伪造的 Cookie/Host 等头 |
 | 参数来源追踪数据结构 | 已完成 | `pkg/core/crawl/parameter_provenance.go` | 支持 DOM 输入、localStorage/sessionStorage、前序响应字段、未知来源；值哈希和预览受限 |
 | 来源追踪接入动态捕获 | 部分完成 | `pkg/core/crawl/capture_provenance.go`, `handless.go` | 已接入响应字段和页面快照；单元测试通过，响应字段端到端测试通过 |
-| SPA 路由发现与运行时调用栈 | 已完成 | `pkg/core/crawl/spa_discovery.go`, `runtime_capture.go`, `handless.go` | history/DOM/Vue Router 路由发现；fetch/XHR 调用栈回填；Juice Shop 8 路由/15 接口、Vue 3 history 6 路由/4 接口 |
+| SPA 路由发现与运行时调用栈 | 已完成 | `pkg/core/crawl/spa_discovery.go`, `runtime_capture.go`, `handless.go` | history/DOM/Vue Router 路由发现；fetch/XHR 调用栈回填；Juice Shop 8 路由/15 接口、Vue 3 history 6 路由/4 接口、React Router fiber 路由表 |
 | 阶段测试 | 已完成 | `*_test.go` | `go test ./pkg/core/crawl ./pkg/sdk` 通过 |
 
 ## 当前已知待优化项
@@ -99,6 +99,7 @@ go test ./pkg/core/crawl ./pkg/sdk
 | 开启路由遍历（8 条） | 42.7s | 8 | 15 | 15 |
 | 完整 SDK 管线（MaxJSResources=50） | 38.1s | — | 15 | 15 |
 | Vue 3 history fixture（6 条路由） | 28.6s | 6 | 4 | 4 |
+| React Router fixture（6 条路由） | 19.6s | 6 | 4 | 4 |
 
 开启路由遍历后新增的有效接口包括 `/api/Feedbacks/`、`/rest/captcha/`、`/rest/memories/`、`/rest/user/whoami`。外部域记录为 0。
 
@@ -108,9 +109,13 @@ go test ./pkg/core/crawl ./pkg/sdk
 - 任意带 `href` 的元素（包括 `mat-list-item` 这类自定义元素）都会做同源/绝对 URL 检查；
 - `.md`、`.json` 等静态文件和带绝对 URL 的 query 不再作为页面路由。
 
+补充本地 React Router 7 + `createBrowserRouter` 验证：fiber 中的 `router.routes` 发现 6 条路由，未出现在 DOM 的 `/hidden` 被遍历并抓到 `/api/hidden`；`/orders/:id` 只记录不导航。页面级 fiber 扫描限制在 4096 步/8 层深度。
+
 补充本地 Vue 3 + `createWebHistory` 验证：router 表发现 6 条路由，其中未出现在 DOM 的 `/hidden` 被遍历并抓到 `/api/hidden`；`/orders/:id` 只记录不按字面导航。SDK `APIAssetResult.FrontendRoutes` 已按路径去重，并优先保留 router 来源。
 
-已知限制：React Router 路由表尚未提取；直接设置 `location.href` 的外跳仍可能绕过页面级守卫；路由遍历成本约为关闭时的 3 倍，SDK 默认 35 秒 RuntimeTimeout 可能在路由较多时截断。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
+点击策略已改为跳过会改变路由的普通导航链接，避免提前离开当前路由导致接口漏采；Juice Shop 复测为 50.5s、10 条路由、12 个 REST 接口，仍覆盖 Feedbacks/memories/whoami。
+
+已知限制：React 路由提取依赖 fiber 中可访问的 RouterProvider/Route props，未挂载的懒加载路由仍可能漏；直接设置 `location.href` 的外跳仍可能绕过页面级守卫；路由遍历成本约为关闭时的 3 倍，SDK 默认 35 秒 RuntimeTimeout 可能在路由较多时截断。`APICrawlOptions` 已提供 `DisableRouteExploration`、`MaxExploreRoutes`、`MaxRouteClicks`、`RouteInteractionWait` 供按目标调优。
 
 ## OpenAPI 导出
 
