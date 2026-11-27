@@ -73,8 +73,19 @@ type APICrawlOptions struct {
 	// Headers are applied to browser, document, JS and supplemental requests.
 	Headers map[string]string
 	// RuntimeTimeout bounds the Trailblazer browser capture, including form
-	// triggering. Zero defaults to 35 seconds.
+	// triggering and SPA route exploration. Zero defaults to 35 seconds.
 	RuntimeTimeout time.Duration
+	// DisableRouteExploration disables SPA route discovery and navigation.
+	// Route exploration finds more APIs on SPAs but costs one navigation per
+	// route; disable it when scan latency matters more than coverage.
+	DisableRouteExploration bool
+	// MaxExploreRoutes limits SPA routes visited per target. Zero defaults to 8.
+	MaxExploreRoutes int
+	// MaxRouteClicks limits safe clicks per explored route. Zero defaults to 8.
+	MaxRouteClicks int
+	// RouteInteractionWait is the wait after each route navigation/interaction.
+	// Zero defaults to 2 seconds.
+	RouteInteractionWait time.Duration
 	// Deprecated: form triggering is enabled by default. Use
 	// DisableAutoTriggerForms to opt out.
 	AutoTriggerForms        bool
@@ -101,6 +112,9 @@ type APIAssetResult struct {
 	// traffic. ReplayFixture samples are never stored here.
 	OperationSpecs []crawl.OperationSpec `json:"operationSpecs,omitempty"`
 	RuntimeRecords []crawl.NetworkRecord `json:"runtimeRecords"`
+	// FrontendRoutes are same-origin SPA routes discovered from history events,
+	// DOM links and router tables. They are evidence, not verified endpoints.
+	FrontendRoutes []crawl.FrontendRouteRecord `json:"frontendRoutes,omitempty"`
 	// APIRootCandidates are inferred API base-path candidates aggregated from
 	// static and runtime evidence. They are useful asset-recognition leads, not
 	// verified server configuration (for example /api/ or /gateway/api/v1/).
@@ -159,23 +173,36 @@ func CrawlAPIAssets(target string, opts *APICrawlOptions) (*APIAssetResult, erro
 	if runtimeTimeout <= 0 {
 		runtimeTimeout = 35 * time.Second
 	}
-	networkURLs, records, _, _ := crawl.CaptureNetworkActivityWithOptions(target, crawl.CaptureOptions{
+	maxExploreRoutes := opts.MaxExploreRoutes
+	if maxExploreRoutes <= 0 {
+		maxExploreRoutes = 8
+	}
+	maxRouteClicks := opts.MaxRouteClicks
+	if maxRouteClicks <= 0 {
+		maxRouteClicks = 8
+	}
+	routeInteractionWait := opts.RouteInteractionWait
+	if routeInteractionWait <= 0 {
+		routeInteractionWait = 2 * time.Second
+	}
+	networkURLs, records, _, frontendRoutes := crawl.CaptureNetworkActivityWithOptions(target, crawl.CaptureOptions{
 		Context:              apiAssetContext(opts),
 		Timeout:              runtimeTimeout,
 		BrowserNoSandbox:     opts.BrowserNoSandbox,
 		ProxyServer:          opts.Proxy,
 		Headers:              opts.Headers,
 		AutoTriggerForms:     !opts.DisableAutoTriggerForms,
-		AutoExploreRoutes:    true,
-		MaxExploreRoutes:     8,
-		MaxRouteClicks:       8,
-		RouteInteractionWait: 2 * time.Second,
+		AutoExploreRoutes:    !opts.DisableRouteExploration,
+		MaxExploreRoutes:     maxExploreRoutes,
+		MaxRouteClicks:       maxRouteClicks,
+		RouteInteractionWait: routeInteractionWait,
 	})
 	if err := apiAssetContext(opts).Err(); err != nil {
 		return assets, err
 	}
 	assets.SiteTree = buildAPIAssetSiteTree(target, append(supplementalURLs, networkURLs...))
 	assets.RuntimeRecords = records
+	assets.FrontendRoutes = frontendRoutes
 	for _, record := range records {
 		ctx := apicontext.Build(apicontext.Observation{Method: record.Method, URL: record.URL, PostData: record.RequestBody, ReqHeaders: record.RequestHeaders, RespStatus: record.ResponseCode, RespHeaders: record.ResponseHeaders, RespBody: []byte(record.ResponseBody), ResourceType: record.ResourceType, PageURL: record.PageURL})
 		if ctx == nil || (opts.OnAPIContext != nil && !opts.OnAPIContext(ctx)) {
