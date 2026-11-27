@@ -18,6 +18,15 @@ const (
 	maxRequestBlueprintSourceSize = 128 * 1024
 	maxRequestBlueprintSliceSize  = 48 * 1024
 	maxRequestBlueprintSlices     = 64
+	// Static extraction is supplemental to runtime capture. Keep the amount
+	// of one downloaded bundle that the anchor scanner can inspect bounded;
+	// otherwise a minified multi-megabyte bundle can monopolize a CPU core
+	// before the time budget is checked again.
+	maxRequestBlueprintResourceContentSize = 512 * 1024
+	// A scan can contain hundreds of JavaScript resources. Keep the per-file
+	// budget, but also cap the whole static pass so a large site cannot turn
+	// bounded local work into an unbounded sequential scan.
+	maxRequestBlueprintTotalAnalysisTime = 45 * time.Second
 )
 
 type RequestBlueprintSource struct {
@@ -120,8 +129,15 @@ func AnalyzeJSRequestBlueprints(jsResources []database.JSResource) RequestBluepr
 	blueprints := make([]RequestBlueprint, 0, len(jsResources)*4)
 	candidates := make([]RequestAnchorCandidate, 0, 32)
 	moduleResolver := newJSModuleResolver(jsResources)
+	analysisDeadline := time.Now().Add(maxRequestBlueprintTotalAnalysisTime)
 	for _, resource := range jsResources {
+		if time.Now().After(analysisDeadline) {
+			break
+		}
 		content := strings.TrimSpace(resource.Content)
+		if len(content) > maxRequestBlueprintResourceContentSize {
+			content = content[:maxRequestBlueprintResourceContentSize]
+		}
 		if content == "" {
 			continue
 		}
@@ -129,6 +145,9 @@ func AnalyzeJSRequestBlueprints(jsResources []database.JSResource) RequestBluepr
 		inputs, resourceCandidates := buildRequestBlueprintAnalysisInputs(resource.URL, content)
 		candidates = append(candidates, resourceCandidates...)
 		resourceDeadline := time.Now().Add(maxRequestBlueprintResourceAnalysisTime)
+		if resourceDeadline.After(analysisDeadline) {
+			resourceDeadline = analysisDeadline
+		}
 		resourceBlueprints := make([]RequestBlueprint, 0, 16)
 		timeoutDropped := 0
 		for inputIndex, input := range inputs {

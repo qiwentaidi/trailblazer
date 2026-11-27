@@ -119,13 +119,15 @@ func TestCollectAPIAssetJSFollowsDocumentAndRecursiveModules(t *testing.T) {
 		case "/admin/":
 			_, _ = w.Write([]byte(`<script type="module" src="/admin/assets/main.js"></script><link rel="modulepreload" href="/admin/assets/preload.js">`))
 		case "/admin/assets/main.js":
-			_, _ = w.Write([]byte(`import "./preload.js"; import "./missing.js"; const page = () => import("./lazy.js");`))
+			_, _ = w.Write([]byte(`import "./preload.js"; import "/admin/assets/root.js"; import "https://other.example/lost.js"; import "./missing.js"; const page = () => import("./lazy.js");`))
 		case "/admin/assets/preload.js":
 			_, _ = w.Write([]byte(`export const preload = true;`))
 		case "/admin/assets/lazy.js":
 			_, _ = w.Write([]byte(`import { shared } from "./shared.js"; export { shared };`))
 		case "/admin/assets/shared.js":
 			_, _ = w.Write([]byte(`import "./main.js"; export const shared = true;`))
+		case "/admin/assets/root.js":
+			_, _ = w.Write([]byte(`export const root = true;`))
 		default:
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte("<html>SPA fallback</html>"))
@@ -134,11 +136,11 @@ func TestCollectAPIAssetJSFollowsDocumentAndRecursiveModules(t *testing.T) {
 	defer server.Close()
 
 	resources := collectAPIAssetJS(server.URL+"/admin/", nil, &APICrawlOptions{})
-	if len(resources) != 4 {
-		t.Fatalf("JS resources = %d, want four distinct modules: %+v", len(resources), resources)
+	if len(resources) != 5 {
+		t.Fatalf("JS resources = %d, want five distinct same-origin modules: %+v", len(resources), resources)
 	}
-	if requests.Load() != 6 {
-		t.Fatalf("requests = %d, want document, four modules, and one HTML fallback", requests.Load())
+	if requests.Load() != 7 {
+		t.Fatalf("requests = %d, want document, five modules, and one HTML fallback", requests.Load())
 	}
 	limited := collectAPIAssetJS(server.URL+"/admin/", nil, &APICrawlOptions{MaxJSResources: 2})
 	if len(limited) != 2 {

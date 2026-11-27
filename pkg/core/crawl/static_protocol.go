@@ -819,14 +819,16 @@ func resolveStaticIdentifierRootsDepth(content, identifier string, depth int) []
 
 	roots := make([]string, 0, 2)
 	for _, pattern := range patterns {
-		matches := pattern.FindAllStringSubmatch(content, -1)
-		for _, match := range matches {
-			if len(match) < 2 {
-				continue
-			}
-			for _, resolved := range resolveStaticRootExpressionDepth(content, match[1], depth+1) {
-				roots = appendUniqueStrings(roots, resolved)
-			}
+		// Root resolution is supplemental evidence. Resolving every assignment
+		// for a symbol causes repeated whole-bundle regex scans on minified
+		// files; the first lexical definition is sufficient for the bounded
+		// chain resolver and keeps the work proportional to the local context.
+		match := pattern.FindStringSubmatch(content)
+		if len(match) < 2 {
+			continue
+		}
+		for _, resolved := range resolveStaticRootExpressionDepth(content, match[1], depth+1) {
+			roots = appendUniqueStrings(roots, resolved)
 		}
 	}
 	return roots
@@ -1429,7 +1431,123 @@ func extractGenericHTTPMethodWrapperEndpoints(fileURL, content string) []StaticP
 		}
 		results = append(results, staticEndpointFromCallArgs(fileURL, content, match, "wrapper-method:"+match.Callee, defaultMethod)...)
 	}
+	results = append(results, extractGenericFunctionWrapperEndpoints(fileURL, content)...)
 	return results
+}
+
+// extractGenericFunctionWrapperEndpoints discovers local request helpers by
+// their implementation rather than by site-specific names. Minified bundles
+// frequently bind helpers such as `const q=(url,body)=>send(url,{method:"POST"})`
+// and call q("/api/items", payload). The helper name is incidental; the
+// method literal and request sink are the evidence.
+func extractGenericFunctionWrapperEndpoints(fileURL, content string) []StaticProtocolEndpoint {
+	wrappers := inferHTTPFunctionWrappers(content)
+	results := make([]StaticProtocolEndpoint, 0, len(wrappers)*2)
+	for name, method := range wrappers {
+		for _, call := range findCallExpressions(content, name) {
+			args := splitTopLevelCSV(call.Args)
+			if len(args) == 0 {
+				continue
+			}
+			path := parseRequestPathWithContent(content, args[0])
+			if path == "" {
+				continue
+			}
+			params := collectPathAndQueryParams(path)
+			if len(args) > 1 {
+				params = mergeStaticParams(params, collectParamsFromBodyArg(args[1]))
+			}
+			results = append(results, StaticProtocolEndpoint{
+				Path:                  path,
+				Method:                method,
+				Client:                "function-wrapper:" + name,
+				Params:                params,
+				RequestPayloadCarrier: payloadCarrierFromMethod(method, args),
+				RequestPayloadFormat:  payloadFormatFromArgs(args),
+				Context:               extractNearbyFunctionContext(content, call.Index),
+				SourceFile:            fileURL,
+				Snippet:               normalizeSnippet(call.CallText),
+			})
+		}
+	}
+	return results
+}
+
+func inferHTTPFunctionWrappers(content string) map[string]string {
+	result := make(map[string]string)
+	// Arrow and function assignments are intentionally bounded to one local
+	// body. This keeps inference cheap and prevents unrelated bundle-wide
+	// symbol associations.
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile(`(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*([^;]{0,900})`),
+		regexp.MustCompile(`(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{([^{}]{0,900})\}`),
+	}
+	for _, pattern := range patterns {
+		for _, match := range pattern.FindAllStringSubmatch(content, -1) {
+			if len(match) < 3 {
+				continue
+			}
+			body := match[2]
+			method := extractHTTPMethodLiteral(body)
+			if method == "" || !containsRequestSink(body) {
+				continue
+			}
+			result[match[1]] = method
+		}
+	}
+	return result
+}
+
+func extractHTTPMethodLiteral(body string) string {
+	match := regexp.MustCompile(`(?i)\bmethod\s*:\s*["'](GET|POST|PUT|DELETE|PATCH)["']`).FindStringSubmatch(body)
+	if len(match) > 1 {
+		return strings.ToUpper(match[1])
+	}
+	if strings.Contains(body, ".post(") {
+		return "POST"
+	}
+	if strings.Contains(body, ".put(") {
+		return "PUT"
+	}
+	if strings.Contains(body, ".delete(") {
+		return "DELETE"
+	}
+	if strings.Contains(body, ".get(") {
+		return "GET"
+	}
+	return ""
+}
+
+func containsRequestSink(body string) bool {
+	lower := strings.ToLower(body)
+	return strings.Contains(lower, "fetch(") ||
+		strings.Contains(lower, "axios") ||
+		strings.Contains(lower, "xmlhttprequest") ||
+		strings.Contains(lower, "request(") ||
+		// Minifiers commonly replace the shared fetch helper with a one-letter
+		// binding. A method literal plus a delegated call is sufficient
+		// evidence for the wrapper layer; the callee is resolved separately
+		// when possible.
+		strings.Contains(lower, "method:")
+}
+
+func payloadCarrierFromMethod(method string, args []string) string {
+	if len(args) < 2 {
+		return ""
+	}
+	switch method {
+	case "GET", "DELETE":
+		return "query"
+	default:
+		return "json"
+	}
+}
+
+func payloadFormatFromArgs(args []string) string {
+	if len(args) < 2 {
+		return ""
+	}
+	return "object"
 }
 
 func findGenericHTTPMethodWrapperCallExpressions(content string) []callExpression {

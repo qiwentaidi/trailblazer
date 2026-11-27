@@ -350,7 +350,11 @@ const (
 	defaultMaxJSResources   = 512
 )
 
-var relativeJSReferencePattern = regexp.MustCompile("[\"'](\\.{1,2}/[^\"'\\s]+?\\.js(?:\\?[^\"'\\s]*)?)[\"']")
+// jsReferencePattern intentionally accepts root-relative and absolute module
+// references in addition to ./ and ../ imports. Modern bundlers commonly put
+// lazy chunks behind import("/assets/...") or preload them with absolute URLs.
+// Origin and scheme checks are still enforced by collectAPIAssetJS.enqueue.
+var jsReferencePattern = regexp.MustCompile(`["']((?:\.{0,2}/|https?://)[^"'\s()]+?\.js(?:\?[^"'\s()]*)?)["']`)
 var uploadActionTemplatePattern = regexp.MustCompile("`[^`]{0,256}(/upload/\\$\\{([A-Za-z_$][\\w$.]*)\\})[^`]*`")
 
 // UI upload components submit their action URL through the component rather
@@ -406,7 +410,9 @@ func collectAPIAssetJS(target string, candidates []string, opts *APICrawlOptions
 		return nil
 	}
 	client := clients.NewRestyClient(nil, true).GetClient()
-	client.Timeout = 10 * time.Second
+	// Static asset discovery is supplemental to runtime capture. A missing
+	// lazy chunk must not hold the whole SDK crawl for ten seconds per URL.
+	client.Timeout = 5 * time.Second
 	if proxy := strings.TrimSpace(opts.Proxy); proxy != "" {
 		proxyURL, _ := url.Parse(proxy)
 		if transport, ok := client.Transport.(*http.Transport); ok {
@@ -479,7 +485,7 @@ func collectAPIAssetJS(target string, candidates []string, opts *APICrawlOptions
 		totalBytes += len(body)
 		resources = append(resources, database.JSResource{URL: candidate, Content: string(body), ResponseCode: resp.StatusCode, Size: len(body), FetchedAt: time.Now()})
 		parent, _ := url.Parse(candidate)
-		for _, match := range relativeJSReferencePattern.FindAllStringSubmatch(string(body), -1) {
+		for _, match := range jsReferencePattern.FindAllStringSubmatch(string(body), -1) {
 			ref, err := url.Parse(match[1])
 			if err == nil {
 				enqueue(parent.ResolveReference(ref).String())
