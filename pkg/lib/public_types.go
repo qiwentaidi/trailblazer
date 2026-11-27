@@ -38,6 +38,17 @@ type (
 	RequestBlueprintHeader       = crawl.RequestBlueprintHeader
 	RequestBlueprintInterceptor  = crawl.RequestBlueprintInterceptor
 	RequestBlueprintSource       = crawl.RequestBlueprintSource
+	NetworkRecord                = crawl.NetworkRecord
+	ReplayFixture                = crawl.ReplayFixture
+	DynamicParamRefresh          = crawl.DynamicParamRefresh
+	BrowserReplayResult          = crawl.BrowserReplayResult
+	ProvenanceSourceType         = crawl.ProvenanceSourceType
+	ParameterProvenance          = crawl.ParameterProvenance
+	ParameterBinding             = crawl.ParameterBinding
+	DOMValueObservation          = crawl.DOMValueObservation
+	StorageObservation           = crawl.StorageObservation
+	ResponseFieldObservation     = crawl.ResponseFieldObservation
+	ParameterProvenanceTracker   = crawl.ParameterProvenanceTracker
 )
 
 // NewMemoryScanDataStore creates an in-memory store for one scan session.
@@ -68,3 +79,6 @@ func AnalyzeStoredJSProtocolsWithStore(taskID string, store ScanDataStore, versi
 func BuildJSRequestBlueprints(jsResources []JSResource) []RequestBlueprint {
 	return crawl.BuildJSRequestBlueprints(jsResources)
 }
+
+var ReplayNetworkRecordInBrowser = crawl.ReplayNetworkRecordInBrowser
+var NewParameterProvenanceTracker = crawl.NewParameterProvenanceTracker

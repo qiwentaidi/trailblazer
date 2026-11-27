@@ -1,0 +1,222 @@
+package crawl
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestSpaRouteDiscoveryScriptInstallsHistoryAndAnchorHooks(t *testing.T) {
+	script := buildSpaRouteDiscoveryScript("https://example.test/app")
+	if !strings.Contains(script, `"https://example.test"`) {
+		t.Fatalf("target origin should be embedded, got %q", script)
+	}
+	if strings.Contains(script, "__TRAILBLAZER_TARGET_ORIGIN__") {
+		t.Fatal("target origin placeholder was not substituted")
+	}
+	required := []string{
+		`window.__trailblazerSpaRoutes`,
+		`window.__trailblazerSpaScanAnchors`,
+		`["pushState", "replaceState"]`,
+		`"popstate"`,
+		`"hashchange"`,
+		`document.querySelectorAll("a[href]")`,
+		`"dom-anchor"`,
+		`dangerousPathPattern`,
+		`location-current`,
+	}
+	for _, snippet := range required {
+		if !strings.Contains(script, snippet) {
+			t.Fatalf("SPA discovery script should contain %q", snippet)
+		}
+	}
+}
+
+func TestRuntimeCallHookScriptWrapsFetchXHRAndBeacon(t *testing.T) {
+	required := []string{
+		`window.__trailblazerRuntimeCalls`,
+		`originalFetch`,
+		`XMLHttpRequest.prototype`,
+		`sendBeacon`,
+		`new Error().stack`,
+	}
+	for _, snippet := range required {
+		if !strings.Contains(runtimeCallHookScript, snippet) {
+			t.Fatalf("runtime hook script should contain %q", snippet)
+		}
+	}
+}
+
+func TestAttachRuntimeCallStacksMatchesMethodAndURL(t *testing.T) {
+	records := []NetworkRecord{
+		{Method: "POST", URL: "https://example.test/api/items#frag"},
+		{Method: "GET", URL: "https://example.test/api/items"},
+		{Method: "DELETE", URL: "https://example.test/api/items"},
+	}
+	calls := []runtimeBrowserCall{
+		{Via: "fetch", Method: "post", URL: "https://example.test/api/items", Body: `{"name":"demo"}`, Stack: "at submit (app.js:1:2)"},
+		{Via: "xhr", Method: "GET", URL: "https://example.test/api/items", Stack: "at load (app.js:3:4)"},
+	}
+
+	attachRuntimeCallStacks(records, calls)
+
+	if !strings.Contains(records[0].CallStack, "fetch") || !strings.Contains(records[0].CallStack, "submit") {
+		t.Fatalf("POST record should get fetch stack, got %q", records[0].CallStack)
+	}
+	if records[0].RequestBody != `{"name":"demo"}` {
+		t.Fatalf("POST record body should be backfilled, got %q", records[0].RequestBody)
+	}
+	if !strings.Contains(records[1].CallStack, "xhr") || !strings.Contains(records[1].CallStack, "load") {
+		t.Fatalf("GET record should get xhr stack, got %q", records[1].CallStack)
+	}
+	if records[2].CallStack != "" {
+		t.Fatalf("DELETE record has no matching runtime call, got %q", records[2].CallStack)
+	}
+}
+
+const spaRouteCaptureTestPage = `<!doctype html>
+<html>
+  <body>
+    <a id="reports-link" href="/reports">Reports</a>
+    <a id="external-link" href="__EXTERNAL__/out">External</a>
+    <a id="redirect-link" href="/redirect?to=__EXTERNAL__/out">Redirect</a>
+    <script>
+      (function () {
+        function call(path) {
+          fetch(path, {headers: {"X-Trailblazer-Test": "1"}}).catch(function () {});
+        }
+        if (location.pathname === "/") {
+          setTimeout(function () {
+            history.pushState({}, "", "/dashboard");
+            call("/api/dashboard");
+          }, 200);
+        }
+        if (location.pathname === "/dashboard") {
+          call("/api/dashboard");
+        }
+        if (location.pathname === "/reports") {
+          call("/api/reports");
+        }
+      })();
+    </script>
+  </body>
+</html>`
+
+func TestCaptureNetworkActivityExploresSpaRoutes(t *testing.T) {
+	var mu sync.Mutex
+	apiHits := map[string]int{}
+	var externalHits int
+	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		externalHits++
+		mu.Unlock()
+		_, _ = w.Write([]byte("external"))
+	}))
+	defer external.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			mu.Lock()
+			apiHits[r.URL.Path]++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, strings.ReplaceAll(spaRouteCaptureTestPage, "__EXTERNAL__", external.URL))
+	}))
+	defer server.Close()
+
+	_, records, _, routes := CaptureNetworkActivityWithOptions(server.URL+"/", CaptureOptions{
+		BrowserNoSandbox:     true,
+		AutoExploreRoutes:    true,
+		MaxExploreRoutes:     3,
+		MaxRouteClicks:       1,
+		RouteInteractionWait: 700 * time.Millisecond,
+		InitialWait:          1200 * time.Millisecond,
+		PostInteractionWait:  2000 * time.Millisecond,
+		Timeout:              25 * time.Second,
+	})
+
+	if len(records) == 0 && len(routes) == 0 {
+		t.Skip("chromedp runtime unavailable in this environment")
+	}
+
+	routePaths := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		routePaths[route.Path] = true
+	}
+	for _, suffix := range []string{"/dashboard", "/reports"} {
+		found := false
+		for routePath := range routePaths {
+			if strings.HasSuffix(strings.TrimRight(routePath, "/"), suffix) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected discovered route %s, got %+v", suffix, routes)
+		}
+	}
+
+	mu.Lock()
+	dashboardHits := apiHits["/api/dashboard"]
+	reportsHits := apiHits["/api/reports"]
+	extHits := externalHits
+	mu.Unlock()
+	if dashboardHits == 0 || reportsHits == 0 {
+		t.Fatalf("expected route exploration to call both APIs, hits=%+v", apiHits)
+	}
+	if extHits != 0 {
+		t.Fatalf("external redirect was followed %d time(s); route exploration must stay on target origin", extHits)
+	}
+	for routePath := range routePaths {
+		if strings.Contains(routePath, external.URL) || strings.Contains(routePath, "/redirect") {
+			t.Fatalf("external/redirect URL must not be discovered as a route: %q", routePath)
+		}
+	}
+	for _, record := range records {
+		if strings.Contains(record.URL, external.URL) {
+			t.Fatalf("external request should not be captured: %q", record.URL)
+		}
+	}
+
+	var stackFound bool
+	for _, record := range records {
+		if strings.Contains(record.URL, "/api/dashboard") && record.CallStack != "" {
+			stackFound = true
+			break
+		}
+	}
+	if !stackFound {
+		t.Fatalf("expected runtime call stack on /api/dashboard record, got %+v", records)
+	}
+}
+
+func TestSameOriginAsEntryRejectsExternalRoutes(t *testing.T) {
+	cases := []struct {
+		entry     string
+		candidate string
+		want      bool
+	}{
+		{"http://127.0.0.1:3001/", "http://127.0.0.1:3001/#/search", true},
+		{"http://127.0.0.1:3001/", "http://127.0.0.1:3002/#/search", false},
+		{"https://example.test/app", "https://example.test/other", true},
+		{"https://example.test/app", "https://external.test/other", false},
+		{"https://example.test/app", "/relative", false},
+	}
+	for _, tc := range cases {
+		if got := sameOriginAsEntry(tc.entry, tc.candidate); got != tc.want {
+			t.Fatalf("sameOriginAsEntry(%q, %q) = %v, want %v", tc.entry, tc.candidate, got, tc.want)
+		}
+	}
+}

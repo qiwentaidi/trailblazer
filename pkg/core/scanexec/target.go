@@ -989,6 +989,8 @@ func isConfirmedFrontendRouteSourceKind(sourceKind string) bool {
 		"history-replace",
 		"hashchange",
 		"popstate",
+		"dom-anchor",
+		"location-current",
 		"guard-target",
 		"guard-bypass":
 		return true

@@ -158,6 +158,7 @@ const stealthBrowserScript = `(function () {
 
 // NetworkRecord 表示浏览器运行时捕获到的接口请求/响应记录
 type NetworkRecord struct {
+	RequestID        string            `json:"request_id,omitempty"`
 	URL              string            `json:"url"`
 	Method           string            `json:"method"`
 	ResourceType     string            `json:"resource_type"`
@@ -170,7 +171,15 @@ type NetworkRecord struct {
 	ResponseBody     string            `json:"response_body,omitempty"`
 	ResponseCode     int               `json:"response_code"`
 	MIMEType         string            `json:"mime_type,omitempty"`
-	FetchedAt        time.Time         `json:"fetched_at"`
+	ContentType      string            `json:"content_type,omitempty"`
+	InitiatorType    string            `json:"initiator_type,omitempty"`
+	InitiatorURL     string            `json:"initiator_url,omitempty"`
+	// CallStack 是页面侧 fetch/XHR hook 记录的 JS 调用栈（含调用方式），
+	// 用于把接口定位回具体业务代码入口。
+	CallStack      string                `json:"call_stack,omitempty"`
+	HasUserGesture bool                  `json:"has_user_gesture,omitempty"`
+	FetchedAt      time.Time             `json:"fetched_at"`
+	Provenance     []ParameterProvenance `json:"provenance,omitempty"`
 }
 
 // FrontendRouteRecord 表示浏览器运行时捕获到的前端页面路由记录。
@@ -209,17 +218,19 @@ type CaptureOptions struct {
 	AutoTriggerForms          bool
 	AutoTriggerAttempts       int
 	AutoTriggerRetryDelay     time.Duration
-	AutoExploreRoutes         bool
-	MaxExploreRoutes          int
-	MaxRouteClicks            int
-	RouteInteractionWait      time.Duration
-	NativeFormTrigger         bool
-	UsernameSelector          string
-	PasswordSelector          string
-	SubmitSelector            string
-	UsernameValue             string
-	PasswordValue             string
-	OnUpdate                  func(CaptureSnapshot)
+	// AutoExploreRoutes 在首屏捕获后从 history 事件和 DOM 链接发现同源前端
+	// 路由，逐路由导航并执行受控点击，用于覆盖 SPA 的懒加载接口。
+	AutoExploreRoutes    bool
+	MaxExploreRoutes     int
+	MaxRouteClicks       int
+	RouteInteractionWait time.Duration
+	NativeFormTrigger    bool
+	UsernameSelector     string
+	PasswordSelector     string
+	SubmitSelector       string
+	UsernameValue        string
+	PasswordValue        string
+	OnUpdate             func(CaptureSnapshot)
 	// OnDocument receives the current URL and rendered HTML after interactions.
 	OnDocument func(string, string)
 }
@@ -259,6 +270,9 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 	var apiRecords []NetworkRecord
 	var protocolTraces []ProtocolTraceRecord
 	var frontendRoutes []FrontendRouteRecord
+	routeIndex := make(map[string]int)
+	var runtimeCalls []runtimeBrowserCall
+	runtimeCallKeys := make(map[string]bool)
 	allocOpts := buildExecAllocatorOptions(options)
 	parent := options.Context
 	if parent == nil {
@@ -281,7 +295,40 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 	finalizedRequest := make(map[network.RequestID]bool)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	provenanceTracker := NewParameterProvenanceTracker(15 * time.Second)
 	responseBodySlots := make(chan struct{}, maxConcurrentResponseBodyCaptures)
+
+	collectFrontendRoutes := func(ctx context.Context) {
+		discovered, err := readSpaDiscoveredRoutes(ctx)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		for _, record := range discovered {
+			upsertFrontendRouteRecord(routeIndex, &frontendRoutes, record)
+		}
+		mu.Unlock()
+	}
+	collectRuntimeCalls := func(ctx context.Context) {
+		calls, err := readRuntimeBrowserCalls(ctx)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		for _, call := range calls {
+			key := fmt.Sprintf("%d\x00%s\x00%s\x00%s", call.TS, call.Via, call.Method, call.URL)
+			if runtimeCallKeys[key] {
+				continue
+			}
+			runtimeCallKeys[key] = true
+			runtimeCalls = append(runtimeCalls, call)
+		}
+		mu.Unlock()
+	}
+	collectPageEvidence := func(ctx context.Context) {
+		collectFrontendRoutes(ctx)
+		collectRuntimeCalls(ctx)
+	}
 
 	chromedp.ListenTarget(ctx, func(ev interface{}) {
 		switch ev := ev.(type) {
@@ -292,12 +339,22 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 
 			mu.Lock()
 			requestMap[ev.RequestID] = &NetworkRecord{
+				RequestID:      string(ev.RequestID),
 				URL:            ev.Request.URL,
 				Method:         ev.Request.Method,
 				ResourceType:   string(ev.Type),
 				PageURL:        ev.DocumentURL,
 				RequestHeaders: stringifyHeaders(ev.Request.Headers),
+				HasUserGesture: ev.HasUserGesture,
 				FetchedAt:      time.Now(),
+			}
+			requestMap[ev.RequestID].ContentType = strings.TrimSpace(requestMap[ev.RequestID].RequestHeaders["Content-Type"])
+			if requestMap[ev.RequestID].ContentType == "" {
+				requestMap[ev.RequestID].ContentType = strings.TrimSpace(requestMap[ev.RequestID].RequestHeaders["content-type"])
+			}
+			if ev.Initiator != nil {
+				requestMap[ev.RequestID].InitiatorType = string(ev.Initiator.Type)
+				requestMap[ev.RequestID].InitiatorURL = ev.Initiator.URL
 			}
 			mu.Unlock()
 
@@ -328,7 +385,14 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 			record.ResponseCode = int(ev.Response.Status)
 			record.ResponseHeaders = stringifyHeaders(ev.Response.Headers)
 			record.MIMEType = ev.Response.MimeType
+			if record.ContentType == "" {
+				record.ContentType = strings.TrimSpace(record.RequestHeaders["Content-Type"])
+			}
 			mu.Unlock()
+			if strings.HasPrefix(strings.ToLower(ev.Response.MimeType), "application/json") {
+				// Response bodies are linked after capture completes, when CDP
+				// provides the body. The event itself establishes the request ID.
+			}
 
 		case *network.EventLoadingFinished:
 			// Only XHR/fetch responses are API evidence. Capturing every static
@@ -392,12 +456,15 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 				}
 				if responseErr == nil {
 					record.ResponseBody = normalizeCapturedResponseBody(record.MIMEType, responseBody)
+					observeResponseJSONFields(provenanceTracker, record.RequestID, record.ResponseBody, record.FetchedAt)
 				} else if isAPIResource(record) {
 					logResponseBodyCaptureFailure(requestID, record, responseErr)
 				}
 				if responseErr == nil && isAPIResource(record) && strings.TrimSpace(record.ResponseBody) == "" {
 					logEmptyAPIResponseBody(requestID, record, len(responseBody))
 				}
+				capturePageProvenance(ctx, provenanceTracker, record.RequestID, record.RequestBody, record.URL)
+				record.Provenance = append(record.Provenance, provenanceTracker.Provenance(record.RequestID)...)
 
 				appendAPIRecord(apiRecordSet, &apiRecords, record)
 				finalizedRequest[requestID] = true
@@ -419,11 +486,33 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 		}
 	})
 
+	spaRouteScript := buildSpaRouteDiscoveryScript(url)
 	actions := []chromedp.Action{
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			_, err := page.AddScriptToEvaluateOnNewDocument(stealthBrowserScript).Do(ctx)
 			return err
 		}),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(parameterProvenanceBrowserScript).Do(ctx)
+			return err
+		}),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(spaRouteScript).Do(ctx)
+			return err
+		}),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(runtimeCallHookScript).Do(ctx)
+			return err
+		}),
+	}
+	if len(options.Headers) > 0 {
+		headers := make(network.Headers, len(options.Headers))
+		for name, value := range options.Headers {
+			headers[name] = value
+		}
+		actions = append(actions, network.SetExtraHTTPHeaders(headers))
+	}
+	actions = append(actions,
 		security.SetIgnoreCertificateErrors(true),
 		network.Enable(),
 		chromedp.ActionFunc(func(ctx context.Context) error {
@@ -434,28 +523,22 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 		}),
 		chromedp.Navigate(url),
 		chromedp.Sleep(options.InitialWait),
-	}
-	if len(options.Headers) > 0 {
-		headers := make(network.Headers, len(options.Headers))
-		for name, value := range options.Headers {
-			headers[name] = value
-		}
-		actions = append(actions[:3], append([]chromedp.Action{network.SetExtraHTTPHeaders(headers)}, actions[3:]...)...)
-	}
+		collectPageEvidenceAction(collectPageEvidence),
+	)
 	if options.NativeFormTrigger {
-		actions = append(actions, nativeFormTriggerAction(options))
+		actions = append(actions, nativeFormTriggerAction(options), collectPageEvidenceAction(collectPageEvidence))
 	} else if options.AutoTriggerForms {
-		actions = append(actions, autoTriggerFormsAction(options))
+		actions = append(actions, autoTriggerFormsAction(options), collectPageEvidenceAction(collectPageEvidence))
 	}
 	if options.AutoExploreRoutes {
 		actions = append(actions, frontendRouteInteractionAction(url, options, func() []FrontendRouteRecord {
 			mu.Lock()
 			defer mu.Unlock()
 			return cloneFrontendRouteRecords(frontendRoutes)
-		}))
+		}, collectPageEvidence))
 	}
 	if options.PostInteractionWait > 0 {
-		actions = append(actions, chromedp.Sleep(options.PostInteractionWait))
+		actions = append(actions, chromedp.Sleep(options.PostInteractionWait), collectPageEvidenceAction(collectPageEvidence))
 	} else {
 		actions = append(actions, waitForBrowserSessionEndAction())
 	}
@@ -479,7 +562,10 @@ func CaptureNetworkActivityWithOptions(url string, options CaptureOptions) ([]st
 		cancel()
 		fmt.Printf("[警告] %s 响应体采集超过 %s，已停止剩余 CDP 读取并继续任务\n", url, captureWorkerDrainTimeout)
 	}
+	// 捕获结束前再取一次，避免最后一个路由的 fetch/XHR 调用未回填。
+	collectRuntimeCalls(ctx)
 	mu.Lock()
+	attachRuntimeCallStacks(apiRecords, runtimeCalls)
 	backfillProtocolTraceResponsesFromAPIRecords(protocolTraces, apiRecords)
 	linkAPIRecordsToProtocolTraces(apiRecords, protocolTraces)
 	emitCaptureUpdateLocked(options.OnUpdate, networks, apiRecords, protocolTraces, frontendRoutes)
@@ -733,47 +819,93 @@ type routeInteractionResult struct {
 	SkippedButtons []string `json:"skippedButtons"`
 }
 
-func frontendRouteInteractionAction(entryURL string, options CaptureOptions, routeProvider func() []FrontendRouteRecord) chromedp.Action {
+func sameOriginAsEntry(entryURL, candidateURL string) bool {
+	entry, err := url.Parse(strings.TrimSpace(entryURL))
+	if err != nil || entry.Scheme == "" || entry.Host == "" {
+		return true
+	}
+	candidate, err := url.Parse(strings.TrimSpace(candidateURL))
+	if err != nil || candidate.Scheme == "" || candidate.Host == "" {
+		return false
+	}
+	return strings.EqualFold(entry.Scheme, candidate.Scheme) && strings.EqualFold(entry.Host, candidate.Host)
+}
+
+func frontendRouteInteractionAction(entryURL string, options CaptureOptions, routeProvider func() []FrontendRouteRecord, collect func(context.Context)) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		if routeProvider == nil {
 			return nil
 		}
 
-		routes := buildFrontendRouteExploreURLs(entryURL, routeProvider(), options.MaxExploreRoutes)
-		if len(routes) == 0 {
-			return nil
+		maxRoutes := options.MaxExploreRoutes
+		if maxRoutes <= 0 {
+			maxRoutes = 8
+		}
+		maxClicks := options.MaxRouteClicks
+		if maxClicks <= 0 {
+			maxClicks = 8
+		}
+		wait := options.RouteInteractionWait
+		if wait <= 0 {
+			wait = 2 * time.Second
 		}
 
-		fmt.Printf("[信息] 前端路由动态采集开始 entry=%s routes=%d max_clicks=%d\n", entryURL, len(routes), options.MaxRouteClicks)
-		for _, routeURL := range routes {
-			if err := chromedp.Run(ctx, chromedp.Navigate(routeURL), chromedp.Sleep(options.RouteInteractionWait)); err != nil {
+		fmt.Printf("[信息] 前端路由动态采集开始 entry=%s known_routes=%d max_routes=%d max_clicks=%d\n", entryURL, len(routeProvider()), maxRoutes, maxClicks)
+		explored := map[string]bool{
+			entryURL:                   true,
+			stripURLFragment(entryURL): true,
+		}
+		navigated := 0
+		for navigated < maxRoutes {
+			knownRoutes := routeProvider()
+			maxCandidates := len(knownRoutes)*4 + 8
+			candidates := buildFrontendRouteExploreURLs(entryURL, knownRoutes, maxCandidates)
+			routeURL := ""
+			for _, candidate := range candidates {
+				if explored[candidate] || !sameOriginAsEntry(entryURL, candidate) {
+					continue
+				}
+				routeURL = candidate
+				break
+			}
+			if routeURL == "" {
+				break
+			}
+			explored[routeURL] = true
+			navigated++
+
+			if err := chromedp.Run(ctx, chromedp.Navigate(routeURL), chromedp.Sleep(wait)); err != nil {
 				fmt.Printf("[警告] 前端路由动态采集导航失败 route=%s err=%v\n", routeURL, err)
 				continue
 			}
 
 			var result routeInteractionResult
-			if err := chromedp.Evaluate(fmt.Sprintf(routeInteractionScript, options.MaxRouteClicks), &result).Do(ctx); err != nil {
+			if err := chromedp.Evaluate(fmt.Sprintf(routeInteractionScript, maxClicks), &result).Do(ctx); err != nil {
 				fmt.Printf("[警告] 前端路由动态采集交互失败 route=%s err=%v\n", routeURL, err)
-				continue
+			} else {
+				if result.PageURL == "" {
+					result.PageURL = routeURL
+				}
+				fmt.Printf(
+					"[INFO] 前端路由动态采集 route=%s page=%s filled=%d clicked=%d skipped=%d buttons=%s skipped_buttons=%s\n",
+					routeURL,
+					result.PageURL,
+					result.FilledCount,
+					result.ClickedCount,
+					result.SkippedCount,
+					strings.Join(result.ButtonTexts, "|"),
+					strings.Join(result.SkippedButtons, "|"),
+				)
 			}
-			if result.PageURL == "" {
-				result.PageURL = routeURL
-			}
-			fmt.Printf(
-				"[INFO] 前端路由动态采集 route=%s page=%s filled=%d clicked=%d skipped=%d buttons=%s skipped_buttons=%s\n",
-				routeURL,
-				result.PageURL,
-				result.FilledCount,
-				result.ClickedCount,
-				result.SkippedCount,
-				strings.Join(result.ButtonTexts, "|"),
-				strings.Join(result.SkippedButtons, "|"),
-			)
 
-			if options.RouteInteractionWait > 0 {
-				if err := chromedp.Run(ctx, chromedp.Sleep(options.RouteInteractionWait)); err != nil {
+			if wait > 0 {
+				if err := chromedp.Run(ctx, chromedp.Sleep(wait)); err != nil {
 					return err
 				}
+			}
+			// 每到一个新路由都回读一次，页面渲染出的新链接才能进入下一轮。
+			if collect != nil {
+				collect(ctx)
 			}
 		}
 		return nil
@@ -1552,6 +1684,20 @@ const routeInteractionScript = `(function () {
   function isLikelyActionText(text) {
     return !!(text && text.length <= 24 && /(query|search|filter|submit|confirm|next|refresh|import|export|download|upload|select|choose|open|more|查询|搜索|筛选|提交|确定|继续|刷新|导入|导出|下载|上传|选择|打开|更多)/i.test(text));
   }
+  function isSameOriginLink(el) {
+    if (!el || !el.getAttribute) return true;
+    var href = String(el.getAttribute("href") || el.href || "").trim();
+    if (!href || href === "#" || /^javascript:/i.test(href)) return true;
+    try {
+      var parsed = new URL(href, window.location.href);
+      // 同源 redirect/wrapper 链接也可能把浏览器带出目标域，例如
+      // /redirect?to=https://external.example；参数里出现绝对 URL 时直接跳过。
+      if (/https?%%3a%%2f%%2f|https?:\/\//i.test(parsed.search || "")) return false;
+      return parsed.origin === window.location.origin;
+    } catch (err) {
+      return false;
+    }
+  }
   function hasClickSignal(el) {
     if (!el || !el.tagName) return false;
     var tag = String(el.tagName || "").toLowerCase();
@@ -1716,6 +1862,7 @@ const routeInteractionScript = `(function () {
       seen.push(target);
       if (target.disabled || target.getAttribute("aria-disabled") === "true") return false;
       if (!isVisible(target)) return false;
+      if (!isSameOriginLink(target)) return false;
       if (isNativeFormField(target)) return false;
       if (!hasClickSignal(target)) return false;
       if (isOversizedContainer(target)) return false;

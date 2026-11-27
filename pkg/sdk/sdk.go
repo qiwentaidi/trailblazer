@@ -47,6 +47,17 @@ type (
 	JSResource                   = lib.JSResource
 	APIResource                  = lib.APIResource
 	ProtocolTraceRecord          = lib.ProtocolTraceRecord
+	NetworkRecord                = lib.NetworkRecord
+	ReplayFixture                = lib.ReplayFixture
+	DynamicParamRefresh          = lib.DynamicParamRefresh
+	BrowserReplayResult          = lib.BrowserReplayResult
+	ProvenanceSourceType         = lib.ProvenanceSourceType
+	ParameterProvenance          = lib.ParameterProvenance
+	ParameterBinding             = lib.ParameterBinding
+	DOMValueObservation          = lib.DOMValueObservation
+	StorageObservation           = lib.StorageObservation
+	ResponseFieldObservation     = lib.ResponseFieldObservation
+	ParameterProvenanceTracker   = lib.ParameterProvenanceTracker
 	Logger                       = lib.Logger
 	LogEntry                     = lib.LogEntry
 	LogLevel                     = lib.LogLevel
@@ -63,6 +74,9 @@ type (
 	CLIVulnCollector             = lib.CLIVulnCollector
 	FileUploadAIChecker          = upload.FileUploadAIChecker
 )
+
+var ReplayNetworkRecordInBrowser = lib.ReplayNetworkRecordInBrowser
+var NewParameterProvenanceTracker = lib.NewParameterProvenanceTracker
 
 const (
 	EventTypeVulnerability = lib.EventTypeVulnerability
