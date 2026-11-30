@@ -55,3 +55,63 @@ func TestCaptureNetworkActivityCollectsDOMStorageAndResponseProvenance(t *testin
 		}
 	}
 }
+
+func TestCaptureNetworkActivityProvenanceHandlesConcurrentRequests(t *testing.T) {
+	const page = `<!doctype html><html><body>
+<input id="prompt" value="alpha">
+<script>
+localStorage.setItem("projectId", "beta");
+document.querySelector("#prompt").dispatchEvent(new Event("input", {bubbles: true}));
+Promise.all([
+  fetch("/api/a?x=alpha").catch(function () {}),
+  fetch("/api/b?y=beta").catch(function () {})
+]);
+</script>
+</body></html>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"ok":true}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, page)
+	}))
+	defer server.Close()
+
+	_, records, _, _ := CaptureNetworkActivityWithOptions(server.URL+"/", CaptureOptions{
+		BrowserNoSandbox:    true,
+		InitialWait:         2 * time.Second,
+		PostInteractionWait: 2 * time.Second,
+		Timeout:             20 * time.Second,
+	})
+	targets := map[string]*NetworkRecord{}
+	for i := range records {
+		if strings.Contains(records[i].URL, "/api/a") || strings.Contains(records[i].URL, "/api/b") {
+			targets[records[i].URL] = &records[i]
+		}
+	}
+	if len(targets) == 0 {
+		t.Skip("chromedp runtime unavailable in this environment")
+	}
+
+	for _, suffix := range []string{"/api/a?x=alpha", "/api/b?y=beta"} {
+		var record *NetworkRecord
+		for url, candidate := range targets {
+			if strings.HasSuffix(url, suffix) {
+				record = candidate
+				break
+			}
+		}
+		if record == nil {
+			t.Fatalf("request %s not captured: %+v", suffix, records)
+		}
+		sources := map[ProvenanceSourceType]bool{}
+		for _, provenance := range record.Provenance {
+			sources[provenance.SourceType] = true
+		}
+		if !sources[SourceDOMInput] && !sources[SourceLocalStorage] {
+			t.Fatalf("%s provenance = %+v, want dom-input or local-storage", suffix, record.Provenance)
+		}
+	}
+}
