@@ -547,3 +547,69 @@ func findRequestBlueprintParam(items []RequestBlueprintParam, name string) *Requ
 	}
 	return nil
 }
+
+func TestAnalyzeJSRequestBlueprintsExtractsAPIPathsFromLargeBundles(t *testing.T) {
+	filler := strings.Repeat("var pad=1;", 20000)
+	content := filler + `var a="/api/orders/export";var b='/rest/users/1';var c="not-a-path";axios.post("/api/login",{});axios.post(base + "/api/concat-login",{});var cfg={url:"/api/items",method:"POST"};`
+	result := AnalyzeJSRequestBlueprints([]database.JSResource{{URL: "https://example.test/app.js", Content: content}})
+	byPath := map[string]RequestBlueprint{}
+	for _, blueprint := range result.Blueprints {
+		byPath[blueprint.Path] = blueprint
+	}
+	if got := byPath["/api/login"].Method; got != "POST" {
+		t.Fatalf("direct call method = %q, want POST", got)
+	}
+	if got := byPath["/api/items"].Method; got != "POST" {
+		t.Fatalf("object literal method = %q, want POST", got)
+	}
+	if got := byPath["/api/concat-login"].Method; got != "POST" {
+		t.Fatalf("concatenated call method = %q, want POST", got)
+	}
+	if got := byPath["/rest/users/1"].Method; got != "GET" {
+		t.Fatalf("default method = %q, want GET", got)
+	}
+	for _, path := range []string{"/api/orders/export", "/rest/users/1"} {
+		blueprint, ok := byPath[path]
+		if !ok {
+			t.Fatalf("missing literal API path %s in %+v", path, result.Blueprints)
+		}
+		if blueprint.Client != "js-api-string" || blueprint.Confidence != "low" {
+			t.Fatalf("literal blueprint = %+v, want low-confidence js-api-string", blueprint)
+		}
+	}
+	if _, ok := byPath["not-a-path"]; ok {
+		t.Fatalf("non-API literal was extracted: %+v", result.Blueprints)
+	}
+}
+
+func TestMergeLiteralRequestBlueprintsKeepsDeepEvidence(t *testing.T) {
+	existing := []RequestBlueprint{{Path: "/api/orders", Method: "GET", Client: "fetch", Confidence: "high"}}
+	literals := []RequestBlueprint{
+		{Path: "/api/orders", Method: "GET", Client: "js-api-string", Confidence: "low"},
+		{Path: "/api/other", Method: "GET", Client: "js-api-string", Confidence: "low"},
+	}
+	merged := mergeLiteralRequestBlueprints(existing, literals)
+	if len(merged) != 2 {
+		t.Fatalf("merged = %+v, want 2 blueprints", merged)
+	}
+	if merged[0].Client != "fetch" {
+		t.Fatalf("deep evidence should win, got %+v", merged[0])
+	}
+}
+
+func TestJSAPIPathFromLiteralFiltersNoise(t *testing.T) {
+	cases := map[string]string{
+		"/api/users/1?x=1":     "/api/users/1",
+		"/rest/orders":         "/rest/orders",
+		"not-a-path":           "",
+		"/api/":                "",
+		"/api/swagger/index":   "",
+		"/assets/app.js":       "",
+		"/api/items/${itemId}": "",
+	}
+	for input, want := range cases {
+		if got := jsAPIPathFromLiteral(input); got != want {
+			t.Fatalf("jsAPIPathFromLiteral(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

@@ -134,7 +134,8 @@ func AnalyzeJSRequestBlueprints(jsResources []database.JSResource) RequestBluepr
 		if time.Now().After(analysisDeadline) {
 			break
 		}
-		content := strings.TrimSpace(resource.Content)
+		fullContent := strings.TrimSpace(resource.Content)
+		content := fullContent
 		if len(content) > maxRequestBlueprintResourceContentSize {
 			content = content[:maxRequestBlueprintResourceContentSize]
 		}
@@ -197,6 +198,14 @@ func AnalyzeJSRequestBlueprints(jsResources []database.JSResource) RequestBluepr
 				resourceBlueprints[index].AnalysisBudgetExceeded = true
 				resourceBlueprints[index].Context = appendUniqueStrings(resourceBlueprints[index].Context, note)
 			}
+		}
+		if len(fullContent) > maxRequestBlueprintSourceSize {
+			// Deep anchor slicing is bounded; recover API-looking string paths
+			// from the full bundle as low-confidence candidates.
+			resourceBlueprints = mergeLiteralRequestBlueprints(
+				resourceBlueprints,
+				extractRequestBlueprintsFromStringLiterals(resource.URL, fullContent),
+			)
 		}
 		blueprints = append(blueprints, resourceBlueprints...)
 	}
