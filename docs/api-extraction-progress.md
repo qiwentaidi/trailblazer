@@ -16,6 +16,7 @@ Trailblazer 的接口提取以运行时网络捕获为主，以完整 JavaScript
 | 原始请求浏览器重放 | 已完成 | `pkg/core/crawl/browser_replay.go` | 保留方法、URL、请求头和请求体，通过带 Cookie 的浏览器上下文执行 fetch；过滤浏览器不应伪造的 Cookie/Host 等头 |
 | 参数来源追踪数据结构 | 已完成 | `pkg/core/crawl/parameter_provenance.go` | 支持 DOM 输入、localStorage/sessionStorage、前序响应字段、未知来源；值哈希和预览受限 |
 | 来源追踪接入动态捕获 | 部分完成 | `pkg/core/crawl/capture_provenance.go`, `handless.go` | 已接入响应字段和页面快照；单元测试通过，响应字段端到端测试通过 |
+| 大 bundle API 路径兜底 | 已完成 | `pkg/core/crawl/request_blueprint_literals.go` | 对 128KB 以上 bundle 扫描 `/api`、`/rest`、`/graphql` 等字符串路径；Juice Shop OperationSpec 1→44，方法低置信推断 |
 | SPA 路由发现与运行时调用栈 | 已完成 | `pkg/core/crawl/spa_discovery.go`, `runtime_capture.go`, `handless.go` | history/DOM/Vue Router 路由发现；fetch/XHR 调用栈回填；Juice Shop 8 路由/15 接口、Vue 3 history 6 路由/4 接口、React Router fiber 路由表 |
 | 阶段测试 | 已完成 | `*_test.go` | `go test ./pkg/core/crawl ./pkg/sdk` 通过 |
 
@@ -58,6 +59,8 @@ Trailblazer 的接口提取以运行时网络捕获为主，以完整 JavaScript
 使用 `runtime/pprof` 对 14 个已下载 JS 资源单独分析，静态分析耗时从修改前约 3.56s 降至约 0.36s。CPU 火焰图显示热点集中在 `extractGenericHTTPMethodWrapperEndpoints` → `parseRequestPathWithContent` → `resolveStaticIdentifierRootsDepth`，不是参数来源追踪，也不是浏览器重放。原实现对每个符号使用 `FindAllStringSubmatch` 扫描整个 bundle，并在有限深度递归中反复扫描；这会把局部参数解析放大成全量 bundle 的重复正则匹配。
 
 本次修复改为每种赋值模式只取首个词法定义，保留有界跨标识符解析，同时把单资源静态分析输入限制为 512KB，并保留单资源 15 秒、全局 45 秒预算。profiling 后正则匹配仍是主要成本，但总量已显著下降；后续若真实大型 bundle 仍超预算，应继续把解析上下文切成锚点邻域，而不是扩大跨文件搜索。
+
+补充：对超过 128KB 的 bundle 增加了字符串字面量兜底扫描，只提取 `/api`、`/rest`、`/graphql`、`/v1` 等路径，方法只在紧邻 `.post(`/`.get(` 或 `method:"..."` 时推断，否则默认 GET，置信度固定 low。Juice Shop 5 个 JS 资源的 OperationSpec 从 1 条提升到 44 条，`whoami`/`memories` 仍为 GET，`login`/`reset-password` 为 POST，`apply` 为 PUT。
 
 ## Nebula 回归记录（2026-10-20）
 
