@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	stdhttputil "net/http/httputil"
 	"net/url"
 	"regexp"
 	"strings"
@@ -329,27 +328,11 @@ func shouldSendBody(method string) bool {
 }
 
 func buildEvidence(resp *http.Response, body string, chain []string) string {
-	dumped, err := stdhttputil.DumpResponse(resp, false)
-	if err != nil {
-		dumped = []byte(resp.Status)
+	headers := resp.Header.Clone()
+	for _, step := range chain {
+		headers.Add("X-Trailblazer-Redirect-Chain", step)
 	}
-
-	var builder strings.Builder
-	builder.Write(dumped)
-	if len(chain) > 0 {
-		builder.WriteString("\nRedirect-Chain:\n")
-		for _, step := range chain {
-			builder.WriteString(step)
-			builder.WriteByte('\n')
-		}
-	}
-
-	trimmedBody := strings.TrimSpace(body)
-	if trimmedBody != "" {
-		builder.WriteString("\nBody:\n")
-		builder.WriteString(vuln.TruncateResponse(trimmedBody))
-	}
-	return builder.String()
+	return vuln.BuildRawResponse(resp.Proto, resp.Status, headers, []byte(vuln.TruncateResponse(body)))
 }
 
 func cloneHeaders(headers map[string]string) map[string]string {

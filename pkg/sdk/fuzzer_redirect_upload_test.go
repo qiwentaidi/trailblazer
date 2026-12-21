@@ -32,6 +32,11 @@ func TestRedirectFuzzerDetectsExternalRedirect(t *testing.T) {
 	if findings[0].Type != "REDIRECT" || findings[0].VulnID != "redirect-ops_redirect" {
 		t.Errorf("unexpected redirect finding: %+v", findings[0])
 	}
+	if !strings.HasPrefix(findings[0].Response, "HTTP/1.1 302 Found\r\n") ||
+		!strings.Contains(findings[0].Response, "Location: ") ||
+		!strings.Contains(findings[0].Response, "X-Trailblazer-Redirect-Chain: ") {
+		t.Errorf("redirect response is not complete raw HTTP evidence: %q", findings[0].Response)
+	}
 }
 
 type successfulUploadChecker struct{}
@@ -63,5 +68,10 @@ func TestFileUploadFuzzerDetectsConfirmedUpload(t *testing.T) {
 	}
 	if findings[0].Type != "FILE_UPLOAD" || findings[0].VulnID != "upload-ops_upload" || !strings.Contains(findings[0].Request, "multipart/form-data") {
 		t.Errorf("unexpected file upload finding: %+v", findings[0])
+	}
+	if !strings.HasPrefix(findings[0].Response, "HTTP/1.1 200 OK\r\n") ||
+		!strings.Contains(findings[0].Response, "Content-Type: text/plain") ||
+		!strings.HasSuffix(findings[0].Response, "\r\n\r\n{\"status\":\"uploaded\"}") {
+		t.Errorf("upload response is not complete raw HTTP evidence: %q", findings[0].Response)
 	}
 }

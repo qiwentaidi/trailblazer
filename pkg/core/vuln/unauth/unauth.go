@@ -89,32 +89,42 @@ type responseTemplateCluster struct {
 
 // 发送请求测试未授权访问
 func TestUnauthorizedAccess(homeBody string, apiReq structs.APIRequest, authentication []string) (bool, string, UnauthorizedAssessment, error) {
-	return testUnauthorizedAccess(homeBody, apiReq, authentication, nil)
+	vulnerable, body, _, assessment, err := testUnauthorizedAccess(homeBody, apiReq, authentication, nil)
+	return vulnerable, body, assessment, err
 }
 
 // TestUnauthorizedAccessWithDecoder runs unauthorized-access detection after
 // optionally decoding the raw response. A decoder error is treated as a
 // non-vulnerable result by the caller because the response cannot be verified.
 func TestUnauthorizedAccessWithDecoder(homeBody string, apiReq structs.APIRequest, authentication []string, decoder ResponseDecoder) (bool, string, UnauthorizedAssessment, error) {
+	vulnerable, body, _, assessment, err := testUnauthorizedAccess(homeBody, apiReq, authentication, decoder)
+	return vulnerable, body, assessment, err
+}
+
+// TestUnauthorizedAccessWithDecoderAndRaw also returns the complete raw HTTP
+// response captured for the anonymous probe. Callers persist that response as
+// finding evidence instead of storing the body alone.
+func TestUnauthorizedAccessWithDecoderAndRaw(homeBody string, apiReq structs.APIRequest, authentication []string, decoder ResponseDecoder) (bool, string, string, UnauthorizedAssessment, error) {
 	return testUnauthorizedAccess(homeBody, apiReq, authentication, decoder)
 }
 
-func testUnauthorizedAccess(homeBody string, apiReq structs.APIRequest, authentication []string, decoder ResponseDecoder) (bool, string, UnauthorizedAssessment, error) {
+func testUnauthorizedAccess(homeBody string, apiReq structs.APIRequest, authentication []string, decoder ResponseDecoder) (bool, string, string, UnauthorizedAssessment, error) {
 	// 0. 检查URL路径，排除登录、验证码等本身就无需鉴权的接口
 	if shouldSkipUnauthTest(apiReq.URL) {
-		return false, "", UnauthorizedAssessment{}, errors.New("跳过测试：该接口本身就无需鉴权")
+		return false, "", "", UnauthorizedAssessment{}, errors.New("跳过测试：该接口本身就无需鉴权")
 	}
 
 	resp, err := vuln.SendAPIRequest(apiReq, true)
 	if err != nil {
-		return false, "", UnauthorizedAssessment{}, err
+		return false, "", "", UnauthorizedAssessment{}, err
 	}
 	body := string(resp.Body())
+	rawResponse := vuln.BuildRawResponseFromResty(resp, resp.Body())
 	responseType := normalizeUnauthorizedResponseType(resp.Header().Get("Content-Type"))
 	if decoder != nil {
 		decodedBody, attempted, decodeErr := decoder(body)
 		if decodeErr != nil && attempted {
-			return false, "", UnauthorizedAssessment{}, fmt.Errorf("响应解密失败，无法验证未授权访问: %w", decodeErr)
+			return false, "", rawResponse, UnauthorizedAssessment{}, fmt.Errorf("响应解密失败，无法验证未授权访问: %w", decodeErr)
 		}
 		if attempted {
 			body = decodedBody
@@ -122,9 +132,9 @@ func testUnauthorizedAccess(homeBody string, apiReq structs.APIRequest, authenti
 	}
 	vulnerable, assessment, assessErr := AssessUnauthorizedResponse(homeBody, apiReq.URL, resp.StatusCode(), responseType, body, authentication)
 	if !vulnerable {
-		return false, "", assessment, assessErr
+		return false, "", rawResponse, assessment, assessErr
 	}
-	return true, body, assessment, assessErr
+	return true, body, rawResponse, assessment, assessErr
 }
 
 // AssessUnauthorizedResponse applies the same evidence rules as

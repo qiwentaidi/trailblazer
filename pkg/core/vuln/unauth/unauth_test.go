@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/qiwentaidi/trailblazer/pkg/core/database"
@@ -235,6 +236,37 @@ func TestTestUnauthorizedAccessDecodesResponseBeforePayloadFiltering(t *testing.
 	}
 	if body != `{"data":{"order_id":1}}` {
 		t.Fatalf("expected analyzer body to be decoded plaintext, got %q", body)
+	}
+}
+
+func TestTestUnauthorizedAccessReturnsCompleteRawResponse(t *testing.T) {
+	resetUnauthorizedTestState(t)
+
+	const ciphertext = "4f2a6b8c4f2a6b8c4f2a6b8c4f2a6b8c"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte(ciphertext))
+	}))
+	defer server.Close()
+
+	vulnerable, _, rawResponse, _, err := TestUnauthorizedAccessWithDecoderAndRaw("", structs.APIRequest{
+		URL:     server.URL + "/api/orders",
+		Method:  http.MethodGet,
+		Headers: map[string]string{},
+	}, nil, func(rawBody string) (string, bool, error) {
+		return `{"data":{"order_id":1}}`, true, nil
+	})
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !vulnerable {
+		t.Fatal("expected decoded structured response to remain eligible for unauthorized detection")
+	}
+	if !strings.HasPrefix(rawResponse, "HTTP/1.1 200 OK\r\n") ||
+		!strings.Contains(rawResponse, "Content-Type: text/plain\r\n") ||
+		!strings.HasSuffix(rawResponse, "\r\n\r\n"+ciphertext) {
+		t.Fatalf("expected complete raw response evidence, got %q", rawResponse)
 	}
 }
 

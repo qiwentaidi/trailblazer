@@ -761,7 +761,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 						Method:         method,
 						Request:        vuln.BuildRawRequest(apiReq),
 						Response:       lfiResult.Response,
-						ResponseLength: len(lfiResult.Response), // 保存响应长度
+						ResponseLength: len(vuln.RawResponseBody(lfiResult.Response)), // 保存响应长度
 						Description:    fmt.Sprintf("发现任意文件读取漏洞，Payload: %s，原因: %s", lfiResult.Payload, lfiResult.Reason),
 						AIVerified:     false,
 						CreatedAt:      time.Now(),
@@ -800,7 +800,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 						Method:         method,
 						Request:        vuln.BuildRawRequest(apiReq),
 						Response:       ssrfResult.Response,
-						ResponseLength: len(ssrfResult.Response),
+						ResponseLength: len(vuln.RawResponseBody(ssrfResult.Response)),
 						Description:    fmt.Sprintf("发现服务端请求伪造漏洞，Payload: %s，原因: %s", ssrfResult.Payload, ssrfResult.Reason),
 						AIVerified:     false,
 						CreatedAt:      time.Now(),
@@ -839,7 +839,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 						Method:         method,
 						Request:        vuln.BuildRawRequest(apiReq),
 						Response:       redirectResult.Response,
-						ResponseLength: len(redirectResult.Response),
+						ResponseLength: len(vuln.RawResponseBody(redirectResult.Response)),
 						Description:    fmt.Sprintf("发现开放重定向漏洞，Payload: %s，原因: %s", redirectResult.Payload, redirectResult.Reason),
 						AIVerified:     false,
 						CreatedAt:      time.Now(),
@@ -917,7 +917,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 						Method:           method,
 						Request:          vuln.BuildRawRequest(apiReq),
 						Response:         xssResult.Response,
-						ResponseLength:   len(xssResult.Response),
+						ResponseLength:   len(vuln.RawResponseBody(xssResult.Response)),
 						Confidence:       xssResult.Confidence,
 						ConfidenceReason: xssResult.ConfidenceReason,
 						Description:      fmt.Sprintf("发现XSS漏洞，类型: %s，Payload: %s，原因: %s", xssResult.Type, xssResult.Payload, xssResult.Reason),
@@ -974,7 +974,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 							Method:         method,
 							Request:        rawRequest,
 							Response:       uploadResult.Response,
-							ResponseLength: len(uploadResult.Response),
+							ResponseLength: len(vuln.RawResponseBody(uploadResult.Response)),
 							Description:    description,
 							AIVerified:     false,
 							CreatedAt:      time.Now(),
@@ -1011,7 +1011,6 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 			plaintextUnauthorizedResponse string
 		)
 		responseDecoder := unauth.ResponseDecoder(func(rawBody string) (string, bool, error) {
-			rawUnauthorizedResponse = rawBody
 			decodedBody := rawBody
 			context := resolveUnauthorizedProtocolContext(apiReq, rawBody, apiResourceIndex, protocolTraceIndex)
 			probeProtocolContext = context
@@ -1051,16 +1050,17 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 		}
 
 		// 测试未授权访问
-		vulnerable, body, assessment, err := unauth.TestUnauthorizedAccessWithDecoder(homeBody, unauthorizedProbeReq, o.Authentication, responseDecoder)
+		vulnerable, body, rawResponse, assessment, err := unauth.TestUnauthorizedAccessWithDecoderAndRaw(homeBody, unauthorizedProbeReq, o.Authentication, responseDecoder)
 		if err != nil {
 			var encryptedResponseErr *uncapturedEncryptedResponseError
 			if errors.As(err, &encryptedResponseErr) {
-				recordUncapturedEncryptedResponseFinding(o, collector, unauthorizedProbeReq, rawUnauthorizedResponse, probeProtocolContext)
+				recordUncapturedEncryptedResponseFinding(o, collector, unauthorizedProbeReq, rawResponse, probeProtocolContext)
 			}
 			return
 		}
 
 		if vulnerable && len(body) > 0 {
+			rawUnauthorizedResponse = rawResponse
 			if rawUnauthorizedResponse == "" {
 				rawUnauthorizedResponse = body
 			}
@@ -1076,7 +1076,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 				Request:  vuln.BuildRawRequest(unauthorizedProbeReq),
 				Source:   fullURL,
 				Response: httputil.LimitResponse(rawUnauthorizedResponse, maxResponseSize, "响应包长度过大，请手动打开链接查看。"),
-				Length:   len(rawUnauthorizedResponse),
+				Length:   len(vuln.RawResponseBody(rawUnauthorizedResponse)),
 			}
 			name := ClassifyUnauthorizedFinding(fullURL, method, firstNonEmpty(plaintextUnauthorizedResponse, body), assessment.DataExposure)
 			if unauthorizedNamer != nil {
@@ -1112,7 +1112,7 @@ func AnalyzeAPIWithCollector(o structs.JSFindOptions, collector VulnCollector) {
 				ResponseCiphertext: probeProtocolContext.ResponseCiphertext,
 				DecryptionStatus:   probeProtocolContext.DecryptionStatus,
 				DecryptionDetail:   probeProtocolContext.DecryptionDetail,
-				ResponseLength:     len(rawUnauthorizedResponse),
+				ResponseLength:     len(vuln.RawResponseBody(rawUnauthorizedResponse)),
 				Confidence:         assessment.Confidence,
 				ConfidenceReason:   assessment.ConfidenceReason,
 				DataExposure:       assessment.DataExposure,
@@ -2127,7 +2127,7 @@ func recordUncapturedEncryptedResponseFinding(o structs.JSFindOptions, collector
 		ResponseCiphertext: context.ResponseCiphertext,
 		DecryptionStatus:   context.DecryptionStatus,
 		DecryptionDetail:   context.DecryptionDetail,
-		ResponseLength:     len(rawResponse),
+		ResponseLength:     len(vuln.RawResponseBody(rawResponse)),
 		Confidence:         "medium",
 		ConfidenceReason:   "本地结构化规则已确认响应级加密包装；尚未获得运行期解密明文",
 		Description:        description,

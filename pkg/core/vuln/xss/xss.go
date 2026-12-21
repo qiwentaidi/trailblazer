@@ -188,7 +188,7 @@ func TestXSS(apiReq structs.APIRequest, cfg config.XSSConfig) (*XSSResult, error
 			return &XSSResult{
 				Vulnerable:        true,
 				Payload:           payload,
-				Response:          vuln.TruncateResponse(testBody),
+				Response:          vuln.TruncateResponse(vuln.BuildRawResponseFromResty(resp, resp.Body())),
 				Reason:            fmt.Sprintf("检测到反射型XSS漏洞 (参数: %s, 上下文: %s)", paramName, getContextName(contextInfo.ContextType)),
 				Type:              "reflected",
 				Confidence:        confidence,

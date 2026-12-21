@@ -161,7 +161,7 @@ func TestFileUpload(apiReq structs.APIRequest, cfg config.UploadConfig, aiChecke
 			return &UploadResult{
 				Vulnerable: true,
 				Payload:    testFileName,
-				Response:   vuln.TruncateResponse(bodyStr),
+				Response:   vuln.TruncateResponse(vuln.BuildRawResponseFromResty(resp, resp.Body())),
 				Reason:     "AI检测到文件上传漏洞",
 				UploadURL:  uploadURL,
 				RawRequest: rawRequest,

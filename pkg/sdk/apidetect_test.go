@@ -148,6 +148,14 @@ func TestDetectOperationVulnsFindsAnonymousRuntimeAPI(t *testing.T) {
 	if record.Type != "未授权访问" || record.TaskID != "anonymous-runtime" || record.URL != srv.URL+"/api/users/123" {
 		t.Errorf("unexpected anonymous finding: %+v", record)
 	}
+	if !strings.HasPrefix(record.Response, "HTTP/1.1 200 OK\r\n") ||
+		!strings.Contains(record.Response, "Content-Type: application/json\r\n") ||
+		!strings.HasSuffix(record.Response, "\r\n\r\n"+`{"id":123,"name":"alice","email":"alice@example.test"}`) {
+		t.Errorf("anonymous unauthorized response is not complete raw HTTP evidence: %q", record.Response)
+	}
+	if record.ResponseLength != len(`{"id":123,"name":"alice","email":"alice@example.test"}`) {
+		t.Errorf("response length should remain the body length, got %d", record.ResponseLength)
+	}
 }
 
 func TestDetectOperationVulnsSkipsAuthenticatedRuntimeAPI(t *testing.T) {

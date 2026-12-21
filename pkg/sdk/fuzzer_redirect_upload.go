@@ -38,7 +38,7 @@ func (f redirectFuzzer) Fuzz(spec crawl.OperationSpec) []database.VulnRecord {
 		Method:         strings.ToUpper(strings.TrimSpace(spec.Method)),
 		Request:        vuln.BuildRawRequest(request),
 		Response:       result.Response,
-		ResponseLength: len(result.Response),
+		ResponseLength: len(vuln.RawResponseBody(result.Response)),
 		Description:    fmt.Sprintf("发现开放重定向漏洞，Payload: %s，原因: %s", result.Payload, result.Reason),
 		CreatedAt:      time.Now(),
 	}}
@@ -88,7 +88,7 @@ func (f fileUploadFuzzer) Fuzz(spec crawl.OperationSpec) []database.VulnRecord {
 		Method:         strings.ToUpper(strings.TrimSpace(spec.Method)),
 		Request:        rawRequest,
 		Response:       result.Response,
-		ResponseLength: len(result.Response),
+		ResponseLength: len(vuln.RawResponseBody(result.Response)),
 		Description:    description,
 		CreatedAt:      time.Now(),
 	}}

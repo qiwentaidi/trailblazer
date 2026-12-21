@@ -35,6 +35,14 @@ func TestLFIFuzzerDetectsFileRead(t *testing.T) {
 	if findings[0].Type != "LFI" || findings[0].VulnID != "lfi-ops_lfi" || findings[0].Level != "high" {
 		t.Errorf("unexpected record: %+v", findings[0])
 	}
+	if !strings.HasPrefix(findings[0].Response, "HTTP/1.1 200 OK\r\n") ||
+		!strings.Contains(findings[0].Response, "Content-Type: text/plain") ||
+		!strings.HasSuffix(findings[0].Response, "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:") {
+		t.Errorf("LFI response is not complete raw HTTP evidence: %q", findings[0].Response)
+	}
+	if findings[0].ResponseLength != len("root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:") {
+		t.Errorf("response length should remain the body length, got %d", findings[0].ResponseLength)
+	}
 }
 
 func TestLFIFuzzerHandlesMalformedPathTemplate(t *testing.T) {
@@ -88,6 +96,10 @@ func TestSSRFFuzzerDetectsFileSchemeFetch(t *testing.T) {
 	}
 	if findings[0].Type != "SSRF" || findings[0].VulnID != "ssrf-ops_ssrf" {
 		t.Errorf("unexpected record: %+v", findings[0])
+	}
+	if !strings.HasPrefix(findings[0].Response, "HTTP/1.1 200 OK\r\n") ||
+		!strings.Contains(findings[0].Response, "\r\n\r\nroot:x:0:0:root:/root:/bin/bash") {
+		t.Errorf("SSRF response is not complete raw HTTP evidence: %q", findings[0].Response)
 	}
 }
 

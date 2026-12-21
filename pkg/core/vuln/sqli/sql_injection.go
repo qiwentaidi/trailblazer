@@ -8,6 +8,7 @@ import (
 	"github.com/qiwentaidi/trailblazer/pkg/core/structs"
 	"github.com/qiwentaidi/trailblazer/pkg/core/vuln"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -605,32 +606,7 @@ func headerValue(headers map[string]string, key string) string {
 }
 
 func buildResponsePacket(status string, headers map[string][]string, body string) string {
-	var builder strings.Builder
-	if strings.TrimSpace(status) != "" {
-		builder.WriteString("HTTP/1.1 ")
-		builder.WriteString(strings.TrimSpace(status))
-		builder.WriteString("\n")
-	}
-
-	keys := make([]string, 0, len(headers))
-	for key := range headers {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		for _, value := range headers[key] {
-			builder.WriteString(key)
-			builder.WriteString(": ")
-			builder.WriteString(value)
-			builder.WriteString("\n")
-		}
-	}
-
-	if builder.Len() > 0 {
-		builder.WriteString("\n")
-	}
-	builder.WriteString(body)
-	return builder.String()
+	return vuln.BuildRawResponse("HTTP/1.1", status, http.Header(headers), []byte(body))
 }
 
 func normalizeBody(body string) string {

@@ -136,7 +136,7 @@ func tryProbe(apiReq structs.APIRequest, cfg config.SSRFConfig, payload string, 
 
 	body := string(resp.Body())
 	if resp.StatusCode() == http.StatusOK && matched(body) {
-		return true, vuln.TruncateResponse(body)
+		return true, vuln.TruncateResponse(vuln.BuildRawResponseFromResty(resp, resp.Body()))
 	}
 	return false, ""
 }

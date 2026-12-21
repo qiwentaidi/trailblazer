@@ -77,6 +77,7 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 				}
 
 				body := string(resp.Body())
+				rawResponse := vuln.BuildRawResponseFromResty(resp, resp.Body())
 
 				// 根据规则类型进行匹配
 				matched := false
@@ -91,7 +92,7 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 					return &LFIResult{
 						Vulnerable: true,
 						Payload:    payload,
-						Response:   body,
+						Response:   rawResponse,
 						Reason:     "检测到任意文件读取漏洞",
 					}, nil
 				}
@@ -116,12 +117,13 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 			}
 
 			body := string(resp.Body())
+			rawResponse := vuln.BuildRawResponseFromResty(resp, resp.Body())
 
 			if isLFIResponse(body, cfg.MatchKeywords) {
 				return &LFIResult{
 					Vulnerable: true,
 					Payload:    payload,
-					Response:   body,
+					Response:   rawResponse,
 					Reason:     "检测到任意文件读取漏洞",
 				}, nil
 			}
@@ -130,7 +132,7 @@ func TestLocalFileInclusion(apiReq structs.APIRequest, cfg config.LFIConfig) (*L
 				return &LFIResult{
 					Vulnerable: true,
 					Payload:    payload,
-					Response:   body,
+					Response:   rawResponse,
 					Reason:     "检测到文件系统访问错误，可能存在路径遍历",
 				}, nil
 			}

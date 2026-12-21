@@ -43,7 +43,7 @@ func (f lfiFuzzer) Fuzz(spec crawl.OperationSpec) []database.VulnRecord {
 		Method:         strings.ToUpper(strings.TrimSpace(spec.Method)),
 		Request:        vuln.BuildRawRequest(apiReq),
 		Response:       result.Response,
-		ResponseLength: len(result.Response),
+		ResponseLength: len(vuln.RawResponseBody(result.Response)),
 		Description:    fmt.Sprintf("发现任意文件读取漏洞，Payload: %s，原因: %s", result.Payload, result.Reason),
 		CreatedAt:      time.Now(),
 	}}
@@ -77,7 +77,7 @@ func (f ssrfFuzzer) Fuzz(spec crawl.OperationSpec) []database.VulnRecord {
 		Method:         strings.ToUpper(strings.TrimSpace(spec.Method)),
 		Request:        vuln.BuildRawRequest(apiReq),
 		Response:       result.Response,
-		ResponseLength: len(result.Response),
+		ResponseLength: len(vuln.RawResponseBody(result.Response)),
 		Description:    fmt.Sprintf("发现服务端请求伪造漏洞，Payload: %s，原因: %s", result.Payload, result.Reason),
 		CreatedAt:      time.Now(),
 	}}
@@ -111,7 +111,7 @@ func (f xssFuzzer) Fuzz(spec crawl.OperationSpec) []database.VulnRecord {
 		Method:           strings.ToUpper(strings.TrimSpace(spec.Method)),
 		Request:          vuln.BuildRawRequest(apiReq),
 		Response:         result.Response,
-		ResponseLength:   len(result.Response),
+		ResponseLength:   len(vuln.RawResponseBody(result.Response)),
 		Confidence:       result.Confidence,
 		ConfidenceReason: result.ConfidenceReason,
 		Description:      fmt.Sprintf("发现跨站脚本攻击漏洞，类型: %s，Payload: %s，原因: %s", result.Type, result.Payload, result.Reason),
